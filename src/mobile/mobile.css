@@ -1,0 +1,881 @@
+:root {
+  color-scheme: dark;
+  --ios-bg: #0D0D0F;
+  --ios-elevated: #18181B;
+  --ios-surface: #232327;
+  --ios-text: #F5F5F7;
+  --ios-text-2: rgba(235, 235, 245, 0.68);
+  --ios-text-3: rgba(235, 235, 245, 0.44);
+  --ios-hairline: rgba(255, 255, 255, 0.09);
+  --crimson: #FA243C;
+  --accent: #FA243C;
+  --amb-1: #521A2A;
+  --amb-2: #1D1830;
+  --amb-3: #0D0D10;
+  --ease-ios: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1.04);
+  --tab-h: 60px;
+  --mini-h: 58px;
+  --safe-top: max(14px, env(safe-area-inset-top));
+  --safe-bot: max(10px, env(safe-area-inset-bottom));
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #mobile-root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ios-bg);
+  color: var(--ios-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 140ms var(--ease-ios), opacity 160ms ease, background-color 160ms ease;
+}
+
+button:active {
+  transform: scale(0.95);
+}
+
+img {
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Main scroll container */
+.ios-shell {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--ios-bg);
+}
+
+.ios-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: var(--safe-top) 18px calc(var(--tab-h) + var(--mini-h) + var(--safe-bot) + 34px);
+}
+
+.ios-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.ios-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 10px 0 18px;
+}
+
+.ios-large-title {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.ios-back-btn {
+  gap: 4px;
+  color: var(--crimson);
+  font-size: 16px;
+  font-weight: 500;
+  margin-bottom: 10px;
+  justify-content: flex-start;
+  height: 36px;
+}
+
+.ios-section {
+  margin-bottom: 28px;
+}
+
+.ios-section-title {
+  margin: 0 0 12px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ios-text);
+}
+
+/* Horizontal carousels */
+.ios-rail {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  margin: 0 -18px;
+  padding: 0 18px 4px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ios-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.ios-hero-card {
+  flex: 0 0 236px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.ios-card {
+  flex: 0 0 154px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.ios-card-art {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ios-surface);
+}
+
+.ios-card-art.round {
+  border-radius: 50%;
+}
+
+.ios-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ios-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-card-sub {
+  font-size: 12.5px;
+  color: var(--ios-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 14px;
+}
+
+/* Action buttons */
+.ios-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.ios-btn-primary {
+  height: 44px;
+  border-radius: 10px;
+  background: var(--crimson);
+  color: #FFFFFF;
+  font-size: 15px;
+  font-weight: 600;
+  gap: 8px;
+}
+
+.ios-btn-secondary {
+  height: 44px;
+  border-radius: 10px;
+  background: var(--ios-elevated);
+  color: var(--crimson);
+  font-size: 15px;
+  font-weight: 600;
+  gap: 8px;
+}
+
+/* Track rows */
+.ios-track-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ios-track-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 40px;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ios-hairline);
+  cursor: pointer;
+}
+
+.ios-track-row:last-child {
+  border-bottom: none;
+}
+
+.ios-track-art-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--ios-surface);
+}
+
+.ios-track-art-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ios-track-active-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ios-eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 14px;
+}
+
+.ios-eq-bars span {
+  width: 3px;
+  border-radius: 2px;
+  background: #FFFFFF;
+  animation: iosEq 850ms ease-in-out infinite alternate;
+}
+
+.ios-eq-bars span:nth-child(2) { animation-delay: -280ms; }
+.ios-eq-bars span:nth-child(3) { animation-delay: -560ms; }
+.ios-eq-bars.paused span { animation-play-state: paused; height: 4px !important; }
+
+@keyframes iosEq {
+  from { height: 4px; }
+  to { height: 14px; }
+}
+
+.ios-track-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ios-track-title {
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-track-row.active .ios-track-title {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ios-track-sub {
+  font-size: 13px;
+  color: var(--ios-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--ios-text-2);
+}
+
+.ios-icon-btn.liked {
+  color: var(--crimson);
+}
+
+/* Search & Filter */
+.ios-search-wrap {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.ios-search-wrap svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ios-text-3);
+  pointer-events: none;
+}
+
+.ios-search-input {
+  width: 100%;
+  height: 42px;
+  border-radius: 10px;
+  border: none;
+  background: var(--ios-elevated);
+  color: var(--ios-text);
+  padding: 0 14px 0 38px;
+  font-size: 16px;
+}
+
+.ios-search-input:focus {
+  outline: 2px solid var(--crimson);
+}
+
+.ios-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: 0 -18px 18px;
+  padding: 0 18px;
+}
+
+.ios-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.ios-chip {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--ios-elevated);
+  color: var(--ios-text-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ios-chip.active {
+  background: var(--crimson);
+  color: #FFFFFF;
+}
+
+/* Library menu list */
+.ios-menu-list {
+  display: flex;
+  flex-direction: column;
+  background: var(--ios-elevated);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+
+.ios-menu-item {
+  width: 100%;
+  height: 50px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--ios-hairline);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.ios-menu-item:last-child {
+  border-bottom: none;
+}
+
+.ios-menu-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ios-menu-left svg {
+  color: var(--crimson);
+}
+
+/* Detail Header */
+.ios-detail-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.ios-detail-cover {
+  width: 224px;
+  height: 224px;
+  border-radius: 12px;
+  object-fit: cover;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+  background: var(--ios-surface);
+}
+
+.ios-detail-cover.round {
+  border-radius: 50%;
+}
+
+.ios-detail-title {
+  margin: 4px 0 0;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.ios-detail-sub {
+  font-size: 14px;
+  color: var(--ios-text-2);
+}
+
+/* Floating iOS Frosted Mini-Player (approved glass exception) */
+.ios-mini-player {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--tab-h) + var(--safe-bot) + 8px);
+  height: var(--mini-h);
+  border-radius: 14px;
+  background: rgba(34, 34, 38, 0.84);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  gap: 11px;
+  align-items: center;
+  padding: 0 8px 0 8px;
+  z-index: 40;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.ios-mini-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ios-mini-progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.ios-mini-art {
+  width: 42px;
+  height: 42px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--ios-surface);
+}
+
+.ios-mini-meta {
+  min-width: 0;
+}
+
+.ios-mini-title {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-mini-sub {
+  font-size: 12px;
+  color: var(--ios-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-mini-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ios-mini-btns button {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #FFFFFF;
+}
+
+/* Frosted Bottom Tab Bar (approved glass exception) */
+.ios-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--tab-h) + var(--safe-bot));
+  padding-bottom: var(--safe-bot);
+  background: rgba(18, 18, 20, 0.86);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-top: 1px solid var(--ios-hairline);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  z-index: 45;
+}
+
+.ios-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--ios-text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.ios-tab-btn.active {
+  color: var(--crimson);
+}
+
+/* Fullscreen Slide-Up Now Playing + Karaoke Sheet (approved ambient glow exception) */
+.ios-player-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  background: #0D0D10;
+  color: #FFFFFF;
+  overflow: hidden;
+  animation: sheetUp 320ms var(--ease-ios);
+  padding: var(--safe-top) 22px calc(var(--safe-bot) + 14px);
+}
+
+@keyframes sheetUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.ios-ambient {
+  position: absolute;
+  inset: -100px;
+  z-index: 0;
+  filter: blur(76px) saturate(170%);
+  background: var(--amb-3);
+  pointer-events: none;
+}
+
+.ios-blob {
+  position: absolute;
+  border-radius: 50%;
+  transition: background-color 800ms ease;
+}
+
+.ios-blob.b1 {
+  width: 90vw;
+  height: 90vw;
+  left: -20vw;
+  top: -15vw;
+  background: var(--amb-1);
+  animation: mDrift1 16s ease-in-out infinite alternate;
+}
+
+.ios-blob.b2 {
+  width: 85vw;
+  height: 85vw;
+  right: -24vw;
+  bottom: -10vw;
+  background: var(--amb-2);
+  animation: mDrift2 20s ease-in-out infinite alternate;
+}
+
+.ios-blob.b3 {
+  width: 70vw;
+  height: 70vw;
+  left: 15vw;
+  top: 28vh;
+  background: var(--accent);
+  opacity: 0.42;
+}
+
+.ios-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 8, 12, 0.38);
+  z-index: 1;
+  pointer-events: none;
+}
+
+@keyframes mDrift1 {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(16vw, 12vh) scale(1.12); }
+}
+
+@keyframes mDrift2 {
+  from { transform: translate(0, 0) scale(1.06); }
+  to { transform: translate(-14vw, -10vh) scale(0.96); }
+}
+
+.ios-sheet-grabber {
+  position: relative;
+  z-index: 5;
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.34);
+  margin: 4px auto 10px;
+}
+
+.ios-sheet-topbar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.ios-sheet-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+}
+
+.ios-sheet-body {
+  position: relative;
+  z-index: 5;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.ios-sheet-art-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0 20px;
+}
+
+.ios-sheet-art {
+  width: min(82vw, 340px);
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.56);
+  transition: transform 420ms var(--ease-spring);
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.ios-sheet-art.paused {
+  transform: scale(0.86);
+}
+
+.ios-sheet-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Mobile Karaoke Lyrics */
+.ios-lyrics-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 20vh 4px 32vh;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ios-lyrics-pane::-webkit-scrollbar {
+  display: none;
+}
+
+.ios-lyric-line {
+  text-align: left;
+  justify-content: flex-start;
+  display: block;
+  width: 100%;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.24;
+  color: rgba(255, 255, 255, 0.36);
+  transform-origin: left center;
+  transition: transform 280ms var(--ease-ios), opacity 240ms ease, filter 260ms ease;
+}
+
+.ios-lyric-line.past { opacity: 0.34; }
+.ios-lyric-line.near { opacity: 0.78; }
+.ios-lyric-line.far { opacity: 0.52; filter: blur(0.8px); }
+.ios-lyric-line.active { opacity: 1; transform: scale(1.03); filter: none; }
+.ios-lyric-line.plain { opacity: 0.9; color: #FFFFFF; font-size: 20px; font-weight: 600; }
+
+.ios-lyric-word {
+  display: inline-block;
+  margin-right: 0.28em;
+  background-image: linear-gradient(
+    90deg,
+    #FFFFFF 0%,
+    #FFFFFF var(--wp, 0%),
+    rgba(255, 255, 255, 0.36) var(--wp, 0%),
+    rgba(255, 255, 255, 0.36) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Mobile Queue pane inside sheet */
+.ios-queue-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 12px;
+}
+
+/* Sheet footer controls */
+.ios-sheet-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ios-sheet-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-sheet-artist {
+  font-size: 16.5px;
+  color: rgba(255, 255, 255, 0.74);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-scrubber {
+  padding: 8px 0 4px;
+  cursor: pointer;
+}
+
+.ios-scrubber-rail {
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+}
+
+.ios-scrubber-fill {
+  height: 100%;
+  background: #FFFFFF;
+}
+
+.ios-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.6);
+  margin-bottom: 14px;
+}
+
+.ios-transport {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  margin-bottom: 18px;
+}
+
+.ios-transport button {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  color: #FFFFFF;
+}
+
+.ios-transport button.play {
+  width: 68px;
+  height: 68px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.ios-sheet-modes {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding-top: 2px;
+}
+
+.ios-mode-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.ios-mode-btn.active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+
+.ios-empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--ios-text-2);
+}
+
+.ios-skel {
+  background: var(--ios-elevated);
+  border-radius: 10px;
+  animation: skel 1.3s ease-in-out infinite alternate;
+}
+
+@keyframes skel {
+  from { opacity: 0.45; }
+  to { opacity: 0.85; }
+}

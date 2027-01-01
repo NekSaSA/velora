@@ -1,0 +1,30 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-electron/
+release/
+release-v*/
+release-ci/
+
+# Downloaded SDK binaries (auto-fetched by scripts/fetch-webview2-sdk.ps1)
+webview2-host/lib/
+
+# Legacy local launcher
+Start-Sonora.bat
+
+# Logs, temp files, and local secrets
+*.log
+*.tmp
+*.nupkg
+.env
+.env.*
+Thumbs.db
+.DS_Store
+*.user
+*.suo
+
+# Safety guard against accidental binaries
+*.exe
+*.zip
+*.dll
+*.pdb

@@ -1,0 +1,126 @@
+:root {
+  color-scheme: dark;
+  --font-sans: "Segoe UI Variable Display", "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Inter", system-ui, sans-serif;
+
+  /* Apple Music Crimson & dynamic track accent */
+  --crimson: #FA243C;
+  --crimson-hover: #FF3B50;
+  --on-accent: #FFFFFF;
+  --player-accent: #FA243C;
+  --ambient-1: #4A1C2A;
+  --ambient-2: #1E1A2E;
+  --ambient-3: #141418;
+
+  /* Layered Apple Dark surfaces */
+  --bg-canvas: #141416;
+  --bg-elevated: #1C1C1E;
+  --bg-surface: #252528;
+  --bg-surface-hover: #2E2E32;
+  --bg-sidebar: rgba(24, 24, 27, 0.72);
+  --bg-topbar: rgba(24, 24, 27, 0.84);
+  --bg-lcd: #222225;
+  --bg-drawer: rgba(24, 24, 27, 0.9);
+  --bg-modal: #1E1E21;
+
+  --text-primary: #F5F5F7;
+  --text-secondary: rgba(235, 235, 245, 0.68);
+  --text-tertiary: rgba(235, 235, 245, 0.44);
+
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --shadow-art: 0 24px 64px rgba(0, 0, 0, 0.56);
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1.05);
+
+  --sidebar-w: 248px;
+  --topbar-h: 58px;
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+  --scrollbar-track: transparent;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #FFFFFF;
+  --bg-elevated: #F5F5F7;
+  --bg-surface: #EBEBEF;
+  --bg-surface-hover: #E0E0E6;
+  --bg-sidebar: rgba(242, 242, 245, 0.8);
+  --bg-topbar: rgba(248, 248, 250, 0.88);
+  --bg-lcd: #EBEBEF;
+  --bg-drawer: rgba(245, 245, 247, 0.94);
+  --bg-modal: #FFFFFF;
+
+  --text-primary: #1D1D1F;
+  --text-secondary: rgba(29, 29, 31, 0.68);
+  --text-tertiary: rgba(29, 29, 31, 0.45);
+
+  --hairline: rgba(0, 0, 0, 0.08);
+  --hairline-strong: rgba(0, 0, 0, 0.14);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.07);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.14);
+  --shadow-art: 0 20px 52px rgba(0, 0, 0, 0.22);
+
+  --scrollbar-thumb: rgba(0, 0, 0, 0.2);
+}
+
+/* OLED Pure Black Surface Theme */
+:root[data-theme="oled"] {
+  color-scheme: dark;
+  --bg-canvas: #000000;
+  --bg-elevated: #0C0C0E;
+  --bg-surface: #16161A;
+  --bg-surface-hover: #222228;
+  --bg-sidebar: rgba(8, 8, 10, 0.86);
+  --bg-topbar: rgba(8, 8, 10, 0.9);
+  --bg-lcd: #121215;
+  --bg-drawer: rgba(8, 8, 10, 0.94);
+  --bg-modal: #111114;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+}
+
+/* Authentic Spotify Desktop Skin */
+:root[data-skin="spotify"] {
+  --bg-canvas: #121212;
+  --bg-elevated: #181818;
+  --bg-surface: #242424;
+  --bg-surface-hover: #2E2E2E;
+  --bg-sidebar: #121212;
+  --bg-topbar: #000000;
+  --bg-drawer: #121212;
+  --bg-modal: #242424;
+  --hairline: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-skin="spotify"][data-theme="light"] {
+  --bg-canvas: #FFFFFF;
+  --bg-elevated: #F4F4F5;
+  --bg-surface: #E8E8EC;
+  --bg-surface-hover: #DCDCE2;
+  --bg-sidebar: #F4F4F5;
+  --bg-topbar: #E8E8EC;
+  --bg-drawer: #F4F4F5;
+  --bg-modal: #FFFFFF;
+}
+
+:root[data-skin="spotify"][data-theme="oled"] {
+  --bg-canvas: #000000;
+  --bg-sidebar: #050507;
+  --bg-elevated: #0C0C0E;
+  --bg-surface: #16161A;
+  --bg-surface-hover: #222228;
+  --bg-modal: #111114;
+  --bg-drawer: rgba(8, 8, 10, 0.94);
+}

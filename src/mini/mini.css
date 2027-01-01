@@ -1,0 +1,234 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --mini-bg: #141416;
+  --mini-surface: #18181B;
+  --mini-art-bg: #1C1C1E;
+  --mini-text: #F5F5F7;
+  --mini-text-sub: rgba(235, 235, 245, 0.72);
+  --mini-track: rgba(255, 255, 255, 0.14);
+  --mini-hover: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme="light"] {
+  --mini-bg: #F5F5F7;
+  --mini-surface: #FFFFFF;
+  --mini-art-bg: #E5E5EA;
+  --mini-text: #1D1D1F;
+  --mini-text-sub: rgba(29, 29, 31, 0.68);
+  --mini-track: rgba(0, 0, 0, 0.12);
+  --mini-hover: rgba(0, 0, 0, 0.08);
+}
+
+html, body, #mini-root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: "Segoe UI Variable Display", "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--mini-bg);
+  color: var(--mini-text);
+  user-select: none;
+}
+
+button {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Artwork Square Mode (300x348) */
+.mini-artwork-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--mini-bg);
+  position: relative;
+}
+
+.mini-art-stage {
+  position: relative;
+  width: 100%;
+  height: 292px;
+  background: var(--mini-art-bg);
+  overflow: hidden;
+  -webkit-app-region: drag;
+}
+
+.mini-art-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mini-top-actions {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  justify-content: space-between;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.mini-art-stage:hover .mini-top-actions {
+  opacity: 1;
+}
+
+.mini-chip-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(10px);
+  color: #FFFFFF;
+}
+
+.mini-chip-btn:hover {
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.mini-hover-transport {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.mini-art-stage:hover .mini-hover-transport {
+  opacity: 1;
+}
+
+.mini-hover-transport button {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #FFFFFF;
+}
+
+.mini-hover-transport button.play {
+  width: 48px;
+  height: 48px;
+  background: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(12px);
+}
+
+.mini-hover-transport button:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.mini-footer {
+  flex: 1;
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative;
+  -webkit-app-region: drag;
+  background: var(--mini-surface);
+}
+
+.mini-progress-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--mini-track);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.mini-progress-fill {
+  height: 100%;
+  background: #FA243C;
+}
+
+.mini-title {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.mini-lyric {
+  font-size: 11.5px;
+  color: var(--mini-text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  margin-top: 2px;
+}
+
+/* Compact Strip Mode (340x96) */
+.mini-compact-shell {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 12px 15px;
+  background: var(--mini-surface);
+  position: relative;
+  -webkit-app-region: drag;
+}
+
+.mini-compact-art {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--mini-art-bg);
+}
+
+.mini-compact-meta {
+  min-width: 0;
+}
+
+.mini-compact-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.mini-compact-controls button {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.mini-compact-controls button:hover {
+  background: var(--mini-hover);
+}
+
+.mini-compact-top-btns {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
