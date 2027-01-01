@@ -1297,22 +1297,30 @@ namespace SonoraHost
 
         private void OpenAppleLoginDialog()
         {
-            if (_appleView == null) return;
+            if (_env == null) return;
             if (_appleLoginForm != null && !_appleLoginForm.IsDisposed)
             {
                 _appleLoginForm.BringToFront();
                 return;
             }
 
-            _appleLoginForm = new AppleLoginForm(_env, _appleView, this, _appIcon, "Вход в Apple Music");
-            _appleLoginForm.FormClosed += async (s, e) =>
+            string loginUrl = "https://music.apple.com/" + _appleStorefront;
+            _appleLoginForm = new AppleLoginForm(
+                _env,
+                loginUrl,
+                _appIcon,
+                "Вход в Apple Music",
+                "Войдите через Apple ID ниже — окно закроется автоматически после входа."
+            );
+            _appleLoginForm.FormClosed += (s, e) =>
             {
                 _appleLoginForm = null;
-                PushUiEvent("apple:loginClosed", true);
                 if (_appleView != null && _appleView.CoreWebView2 != null)
                 {
-                    try { await _appleView.CoreWebView2.ExecuteScriptAsync("window.__sonoraApple && window.__sonoraApple.getAuthState()"); } catch { }
+                    _appleReady = false;
+                    try { _appleView.CoreWebView2.Navigate("https://music.apple.com/" + _appleStorefront); } catch { }
                 }
+                PushUiEvent("apple:loginClosed", true);
             };
             _appleLoginForm.Show(this);
         }

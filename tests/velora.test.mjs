@@ -159,8 +159,8 @@ test('romanizeLine resets prolonged vowel across whitespace and maps ゔ', () =>
   assert.equal(rom.romanizeLine('ゔぁ'), 'vua');
 });
 
-test('v3.1.1 bridge guards and APP_VERSION match release', () => {
-  assert.equal(upd.APP_VERSION, '3.1.1');
+test('v3.1.2 bridge guards and APP_VERSION match release', () => {
+  assert.equal(upd.APP_VERSION, '3.1.2');
   const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
   assert.ok(bridgeSrc.includes("'navidrome:fetch'"));
   assert.ok(bridgeSrc.includes("'auth:openYtmLogin'"));
@@ -451,4 +451,14 @@ test('lyrics translation cache guards and karaoke lyricsVideoId check exist', ()
   assert.ok(bridgeSrc.includes('if (translatedCount > 0)'));
   assert.ok(bridgeSrc.includes('clients5.google.com/translate_a/t?client=dict-chrome-ex'));
   assert.ok(stageSrc.includes('lyricsVideoId !== currentTrack.videoId'));
+});
+
+test('Apple ID login dialog uses dedicated shared-env WebView2 and allows OAuth popups', () => {
+  const loginSrc = fs.readFileSync(path.resolve(process.cwd(), 'webview2-host/AppleLoginForm.cs'), 'utf8');
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'webview2-host/MainForm.cs'), 'utf8');
+  assert.ok(loginSrc.includes('string.IsNullOrEmpty(uriStr)'));
+  assert.ok(loginSrc.includes('uriStr.Equals("about:blank"'));
+  assert.ok(loginSrc.includes('_ownsWebView = true;'));
+  assert.ok(loginSrc.includes('"media-user-token"'));
+  assert.ok(mainSrc.includes('string loginUrl = "https://music.apple.com/" + _appleStorefront;'));
 });

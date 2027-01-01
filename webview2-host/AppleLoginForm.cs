@@ -11,14 +11,143 @@ namespace SonoraHost
     {
         private readonly CoreWebView2Environment _env;
         private readonly WebView2 _appleWebView;
+        private readonly bool _ownsWebView;
         private readonly Control _originalParent;
         private readonly Point _originalLocation;
         private readonly Size _originalSize;
         private readonly List<Form> _popups = new List<Form>();
         private readonly EventHandler<CoreWebView2NewWindowRequestedEventArgs> _newWinHandler;
         private readonly Font _hintFont;
+        private readonly Font _btnFont;
+        private readonly Timer _cookieTimer;
+        private readonly string _initialUrl;
+        private bool _cookieCheckBusy;
         private bool _restored;
 
+        // Dedicated shared-environment constructor (avoids WinForms WebView2 reparenting blank surface bug)
+        public AppleLoginForm(
+            CoreWebView2Environment env,
+            string initialUrl,
+            Icon appIcon,
+            string title,
+            string hintText = null
+        )
+        {
+            _env = env;
+            _ownsWebView = true;
+            _initialUrl = string.IsNullOrEmpty(initialUrl) ? "https://music.apple.com/" : initialUrl;
+
+            Text = string.IsNullOrEmpty(title) ? "Вход в Apple Music" : title;
+            Size = new Size(980, 740);
+            MinimumSize = new Size(720, 560);
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(18, 18, 22);
+            ForeColor = Color.White;
+            if (appIcon != null) Icon = appIcon;
+
+            _hintFont = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+            _btnFont = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+
+            var topBar = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 38,
+                BackColor = Color.FromArgb(26, 26, 32),
+                Padding = new Padding(12, 0, 10, 0),
+            };
+
+            var reloadBtn = new Button
+            {
+                Text = "Обновить",
+                Dock = DockStyle.Right,
+                Width = 92,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(42, 42, 52),
+                ForeColor = Color.FromArgb(235, 235, 242),
+                Font = _btnFont,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(0, 6, 0, 6),
+            };
+            reloadBtn.FlatAppearance.BorderSize = 0;
+
+            var hint = new Label
+            {
+                Text = string.IsNullOrEmpty(hintText)
+                    ? "Sign in below — this window closes automatically once signed in."
+                    : hintText,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.FromArgb(26, 26, 32),
+                ForeColor = Color.FromArgb(220, 220, 228),
+                Font = _hintFont,
+            };
+
+            topBar.Controls.Add(hint);
+            topBar.Controls.Add(reloadBtn);
+
+            _appleWebView = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                DefaultBackgroundColor = Color.FromArgb(18, 18, 22),
+            };
+
+            Controls.Add(_appleWebView);
+            Controls.Add(topBar);
+
+            _newWinHandler = OnNewWindowRequested;
+
+            reloadBtn.Click += (s, e) =>
+            {
+                try
+                {
+                    if (_appleWebView != null && !_appleWebView.IsDisposed && _appleWebView.CoreWebView2 != null)
+                    {
+                        _appleWebView.CoreWebView2.Reload();
+                    }
+                }
+                catch { }
+            };
+
+            _cookieTimer = new Timer();
+            _cookieTimer.Interval = 1500;
+            _cookieTimer.Tick += async (s, e) => await CheckAppleSessionCookieAsync();
+
+            Shown += async (s, e) =>
+            {
+                NativeWin32.ApplyDarkFrame(Handle, true);
+                try
+                {
+                    if (_env == null || IsDisposed || _appleWebView == null || _appleWebView.IsDisposed) return;
+                    await _appleWebView.EnsureCoreWebView2Async(_env);
+                    if (IsDisposed || _restored || _appleWebView.IsDisposed || _appleWebView.CoreWebView2 == null) return;
+                    var core = _appleWebView.CoreWebView2;
+                    core.Settings.AreDefaultContextMenusEnabled = true;
+                    core.Settings.IsStatusBarEnabled = false;
+                    core.NewWindowRequested += _newWinHandler;
+                    core.NavigationCompleted += async (ns, ne) =>
+                    {
+                        await CheckAppleSessionCookieAsync();
+                    };
+                    core.Navigate(_initialUrl);
+                    if (!IsDisposed && !_restored)
+                    {
+                        _cookieTimer.Start();
+                    }
+                }
+                catch
+                {
+                    try
+                    {
+                        hint.Text = "Не удалось открыть окно входа. Нажмите «Обновить» или попробуйте снова.";
+                    }
+                    catch { }
+                }
+            };
+
+            FormClosing += (s, e) => RestoreWebView();
+        }
+
+        // Existing reparenting constructor (used by YTM/YouTube consent dialogs)
         public AppleLoginForm(
             CoreWebView2Environment env,
             WebView2 appleWebView,
@@ -30,6 +159,7 @@ namespace SonoraHost
         {
             _env = env;
             _appleWebView = appleWebView;
+            _ownsWebView = false;
             _originalParent = originalParent;
             _originalLocation = appleWebView.Location;
             _originalSize = appleWebView.Size;
@@ -63,25 +193,89 @@ namespace SonoraHost
                 _appleWebView.CoreWebView2.NewWindowRequested += _newWinHandler;
             }
 
-            // Reparent the live Apple WebView2 right into this modal so session & MusicKit stay unified
+            // Reparent the live WebView2 right into this modal so session & engine stay unified
             _appleWebView.Dock = DockStyle.Fill;
             _appleWebView.Visible = true;
             Controls.Add(_appleWebView);
             _appleWebView.BringToFront();
 
-            Shown += (s, e) => NativeWin32.ApplyDarkFrame(Handle, true);
+            Shown += (s, e) =>
+            {
+                NativeWin32.ApplyDarkFrame(Handle, true);
+                try
+                {
+                    PerformLayout();
+                    if (_appleWebView != null && !_appleWebView.IsDisposed)
+                    {
+                        _appleWebView.Invalidate();
+                        _appleWebView.Update();
+                    }
+                }
+                catch { }
+            };
             FormClosing += (s, e) => RestoreWebView();
+        }
+
+        private async System.Threading.Tasks.Task CheckAppleSessionCookieAsync()
+        {
+            if (!_ownsWebView || _cookieCheckBusy || _restored || IsDisposed) return;
+            if (_appleWebView == null || _appleWebView.IsDisposed || _appleWebView.CoreWebView2 == null) return;
+            _cookieCheckBusy = true;
+            try
+            {
+                var cookies = await _appleWebView.CoreWebView2.CookieManager.GetCookiesAsync("https://music.apple.com");
+                if (cookies != null)
+                {
+                    for (int i = 0; i < cookies.Count; i++)
+                    {
+                        var c = cookies[i];
+                        if (c != null &&
+                            string.Equals(c.Name, "media-user-token", StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrWhiteSpace(c.Value))
+                        {
+                            try { _cookieTimer.Stop(); } catch { }
+                            if (!IsDisposed && !_restored)
+                            {
+                                Close();
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                _cookieCheckBusy = false;
+            }
         }
 
         private async void OnNewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
-            Uri target;
-            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out target) ||
-                (target.Scheme != "https" && target.Scheme != "about"))
+            string uriStr = e.Uri ?? "";
+            bool allowed = false;
+            if (string.IsNullOrEmpty(uriStr) ||
+                uriStr.Equals("about:blank", StringComparison.OrdinalIgnoreCase))
+            {
+                // Apple Music Sign-In calls window.open("", ...) / about:blank before redirecting to idmsa.apple.com
+                allowed = true;
+            }
+            else
+            {
+                Uri target;
+                if (Uri.TryCreate(uriStr, UriKind.Absolute, out target) &&
+                    (target.Scheme == "https" || target.Scheme == "about"))
+                {
+                    allowed = true;
+                }
+            }
+
+            if (!allowed)
             {
                 e.Handled = true;
                 return;
             }
+
             // Keep OAuth / 2FA popup inside a child WebView2 sharing the SAME environment
             var deferral = e.GetDeferral();
             Form popupForm = null;
@@ -113,6 +307,7 @@ namespace SonoraHost
                     e.Handled = true;
                     return;
                 }
+                popupWv.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
                 popupWv.CoreWebView2.NewWindowRequested += (s, ev) =>
                 {
                     ev.Handled = true;
@@ -144,7 +339,17 @@ namespace SonoraHost
 
             try
             {
-                if (_appleWebView.CoreWebView2 != null)
+                if (_cookieTimer != null)
+                {
+                    _cookieTimer.Stop();
+                    _cookieTimer.Dispose();
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (_appleWebView != null && !_appleWebView.IsDisposed && _appleWebView.CoreWebView2 != null)
                 {
                     _appleWebView.CoreWebView2.NewWindowRequested -= _newWinHandler;
                 }
@@ -157,20 +362,36 @@ namespace SonoraHost
             }
             _popups.Clear();
 
-            try
+            if (_ownsWebView)
             {
-                if (_originalParent != null && !_originalParent.IsDisposed && !_appleWebView.IsDisposed)
+                try
                 {
-                    _appleWebView.Dock = DockStyle.None;
-                    _appleWebView.Location = _originalLocation;
-                    _appleWebView.Size = _originalSize.Width > 0 && _originalSize.Height > 0 ? _originalSize : new Size(480, 320);
-                    _appleWebView.Visible = true;
-                    _originalParent.Controls.Add(_appleWebView);
-                    _appleWebView.SendToBack();
+                    if (_appleWebView != null && !_appleWebView.IsDisposed)
+                    {
+                        _appleWebView.Dispose();
+                    }
                 }
+                catch { }
             }
-            catch { }
-            try { _hintFont.Dispose(); } catch { }
+            else
+            {
+                try
+                {
+                    if (_originalParent != null && !_originalParent.IsDisposed && _appleWebView != null && !_appleWebView.IsDisposed)
+                    {
+                        _appleWebView.Dock = DockStyle.None;
+                        _appleWebView.Location = _originalLocation;
+                        _appleWebView.Size = _originalSize.Width > 0 && _originalSize.Height > 0 ? _originalSize : new Size(480, 320);
+                        _appleWebView.Visible = true;
+                        _originalParent.Controls.Add(_appleWebView);
+                        _appleWebView.SendToBack();
+                    }
+                }
+                catch { }
+            }
+
+            try { if (_hintFont != null) _hintFont.Dispose(); } catch { }
+            try { if (_btnFont != null) _btnFont.Dispose(); } catch { }
         }
     }
 }
