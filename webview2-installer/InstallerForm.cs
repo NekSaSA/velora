@@ -14,7 +14,7 @@ namespace VeloraInstaller
     internal static class Program
     {
         private const string AppName = "Velora";
-        private const string AppVersion = "3.1.2";
+        private const string AppVersion = "3.1.3";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Velora";
 
         [STAThread]
@@ -27,6 +27,12 @@ namespace VeloraInstaller
             bool silent = false;
             bool noShortcuts = false;
             string customDir = null;
+
+            string exeName = Path.GetFileName(Application.ExecutablePath) ?? "";
+            if (exeName.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                uninstall = true;
+            }
 
             foreach (var raw in args)
             {
@@ -279,16 +285,24 @@ namespace VeloraInstaller
                 if (confirm != DialogResult.Yes) return 0;
             }
 
+            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             string installDir = null;
-            try
+            if (!string.IsNullOrEmpty(exeDir) && File.Exists(Path.Combine(exeDir, "Velora.exe")))
             {
-                using (var key = Registry.CurrentUser.OpenSubKey(UninstallRegPath))
-                {
-                    if (key != null) installDir = key.GetValue("InstallLocation") as string;
-                }
+                installDir = exeDir;
             }
-            catch { }
-            if (string.IsNullOrEmpty(installDir)) installDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            if (string.IsNullOrEmpty(installDir))
+            {
+                try
+                {
+                    using (var key = Registry.CurrentUser.OpenSubKey(UninstallRegPath))
+                    {
+                        if (key != null) installDir = key.GetValue("InstallLocation") as string;
+                    }
+                }
+                catch { }
+            }
+            if (string.IsNullOrEmpty(installDir)) installDir = exeDir;
 
             try
             {
@@ -368,7 +382,7 @@ namespace VeloraInstaller
 
         public InstallerForm(string initialDir)
         {
-            Text = "Install Velora 3.1.2";
+            Text = "Install Velora 3.1.3";
             Size = new Size(520, 390);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -379,7 +393,7 @@ namespace VeloraInstaller
 
             var title = new Label
             {
-                Text = "Velora 3.1.2",
+                Text = "Velora 3.1.3",
                 Location = new Point(28, 22),
                 Size = new Size(440, 32),
                 Font = new Font("Segoe UI", 18f, FontStyle.Bold),

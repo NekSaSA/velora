@@ -1629,12 +1629,14 @@ export function installWebView2BridgeIfNeeded(): void {
           const meta = appleTrackMeta.get(videoId);
           const isLib = Boolean(meta?.isLibrary || videoId.startsWith('i.'));
           const preview = meta?.previewUrl || '';
+          const catalogId = meta?.catalogId || '';
           const raw = await rpc<string>('engine:appleEval', {
             script: APPLE_ENGINE_SCRIPT,
-            code: `window.__sonoraApple.loadAndPlay(${JSON.stringify(videoId)}, ${JSON.stringify(isLib)}, 'song', ${JSON.stringify(preview)})`,
+            code: `window.__sonoraApple.loadAndPlay(${JSON.stringify(videoId)}, ${JSON.stringify(isLib)}, 'song', ${JSON.stringify(preview)}, ${JSON.stringify(catalogId)})`,
             timeoutMs: 15000,
           });
-          return Boolean(JSON.parse(raw || '{}')?.ok);
+          const res = JSON.parse(raw || '{}');
+          return Boolean(res && res.ok);
         }
         activeYtmVideoId = videoId;
         activeYtmDesiredPlaying = true;

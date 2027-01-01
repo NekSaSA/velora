@@ -159,8 +159,8 @@ test('romanizeLine resets prolonged vowel across whitespace and maps ゔ', () =>
   assert.equal(rom.romanizeLine('ゔぁ'), 'vua');
 });
 
-test('v3.1.2 bridge guards and APP_VERSION match release', () => {
-  assert.equal(upd.APP_VERSION, '3.1.2');
+test('v3.1.3 bridge guards and APP_VERSION match release', () => {
+  assert.equal(upd.APP_VERSION, '3.1.3');
   const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
   assert.ok(bridgeSrc.includes("'navidrome:fetch'"));
   assert.ok(bridgeSrc.includes("'auth:openYtmLogin'"));
@@ -461,4 +461,16 @@ test('Apple ID login dialog uses dedicated shared-env WebView2 and allows OAuth 
   assert.ok(loginSrc.includes('_ownsWebView = true;'));
   assert.ok(loginSrc.includes('"media-user-token"'));
   assert.ok(mainSrc.includes('string loginUrl = "https://music.apple.com/" + _appleStorefront;'));
+});
+
+test('Apple Music v3 playback ladder passes catalogId and Uninstall.exe detects its own filename', () => {
+  const appleSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/providers/appleEngineScript.ts'), 'utf8');
+  const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
+  const installerSrc = fs.readFileSync(path.resolve(process.cwd(), 'webview2-installer/InstallerForm.cs'), 'utf8');
+
+  assert.ok(appleSrc.includes('async function loadAndPlay(id, isLibrary, kind, previewUrl, catalogId)'));
+  assert.ok(appleSrc.includes('mk.isAuthorized || mk.musicUserToken'));
+  assert.ok(appleSrc.indexOf('song: catId, startPlaying: true') < appleSrc.indexOf('librarySong: activeId, startPlaying: true'));
+  assert.ok(bridgeSrc.includes('const catalogId = meta?.catalogId || \'\';'));
+  assert.ok(installerSrc.includes('exeName.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0'));
 });
