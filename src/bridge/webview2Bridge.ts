@@ -300,12 +300,13 @@ export function installWebView2BridgeIfNeeded(): void {
       eq: s.eq,
       normalization: s.normalization,
     };
-    activeYtStartSec = 0;
+    const sentStartSec = activeYtStartSec;
     try {
       await ytVideoEval(
         `(() => { const e = window.__sonoraYtVideo; if (!e) return false; e.syncAfterNav(${JSON.stringify(opts)}); e.setAccentColor(${JSON.stringify(activeYtAccent)}); if (${JSON.stringify(activeYtChapters)}.length) e.setChapters(${JSON.stringify(activeYtChapters)}); if (${activeYtSubs.enabled}) e.setCustomSubtitles(${JSON.stringify(activeYtSubs.cues)}, { enabled: true, fontSize: ${JSON.stringify(activeYtSubs.fontSize)} }); return true; })()`,
         10000
       );
+      if (activeYtStartSec === sentStartSec) activeYtStartSec = 0;
     } catch {
       // ignore if navigating again
     }
@@ -372,6 +373,8 @@ export function installWebView2BridgeIfNeeded(): void {
     return settingsCache;
   };
 
+  let settingsSaveChain: Promise<void> = Promise.resolve();
+
   const saveSettings = async (partial: Partial<AppSettings>): Promise<AppSettings> => {
     const cur = await loadSettings();
     const next: AppSettings = {
@@ -418,7 +421,11 @@ export function installWebView2BridgeIfNeeded(): void {
     if (partial.windowMaterial !== undefined) {
       void rpc('window:setMaterial', { material: next.windowMaterial });
     }
-    await writeJson('settings.json', next);
+    const snapshot = next;
+    settingsSaveChain = settingsSaveChain
+      .then(() => writeJson('settings.json', snapshot))
+      .catch(() => {});
+    await settingsSaveChain;
     return next;
   };
 
@@ -638,7 +645,12 @@ export function installWebView2BridgeIfNeeded(): void {
   });
 
   onEvent('ytm:windowClosed', async (payload?: { autoClosed?: boolean }) => {
-    if (payload?.autoClosed) return;
+    if (payload?.autoClosed) {
+      window.setTimeout(() => {
+        void refreshYtmAuth(true);
+      }, 600);
+      return;
+    }
     await refreshYtmAuth(true);
   });
 
@@ -837,6 +849,12 @@ export function installWebView2BridgeIfNeeded(): void {
       },
       openExternalYtm: async () => {
         await rpc('shell:openExternal', { url: 'https://music.youtube.com' });
+        return true;
+      },
+      openYtmLogin: async () => {
+        await rpc('auth:openYtmLogin', { script: MAIN_WORLD_ENGINE_SCRIPT });
+        ytmEngineBooted = true;
+        ytmPendingAuthRefresh = true;
         return true;
       },
       importCookies: async (rawInput: string) => {
@@ -2021,6 +2039,9 @@ export function installWebView2BridgeIfNeeded(): void {
 
     httpFetch: (url, timeoutMs) =>
       rpc('rpc:httpFetch', { url, timeoutMs: timeoutMs || 10000 }, (timeoutMs || 10000) + 4000),
+
+    navidromeFetch: (url, timeoutMs) =>
+      rpc('navidrome:fetch', { url, timeoutMs: timeoutMs || 10000 }, (timeoutMs || 10000) + 4000),
   };
 
   window.sonora = bridge;

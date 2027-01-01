@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -228,6 +229,163 @@ namespace SonoraHost
             }
             catch { }
             return null;
+        }
+
+        private static bool IsLinkLocalOrUnspecifiedIp(IPAddress ip)
+        {
+            if (ip == null) return true;
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            byte[] b = ip.GetAddressBytes();
+            if (ip.AddressFamily == AddressFamily.InterNetwork && b.Length == 4)
+            {
+                if (b[0] == 0) return true; // 0.0.0.0/8
+                if (b[0] == 169 && b[1] == 254) return true; // link-local / cloud metadata
+                return false;
+            }
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6 && b.Length == 16)
+            {
+                if (IPAddress.IPv6Any.Equals(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6Multicast) return true;
+                return false;
+            }
+            return true;
+        }
+
+        public async Task<Dictionary<string, object>> SubsonicFetchAsync(string url, int timeoutMs)
+        {
+            if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("Empty URL");
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
+            {
+                throw new ArgumentException("Unsupported URL scheme");
+            }
+            string path = uri.AbsolutePath ?? "";
+            if (path.IndexOf("/rest/", StringComparison.OrdinalIgnoreCase) < 0 ||
+                !path.EndsWith(".view", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Only Subsonic /rest/*.view endpoints are allowed");
+            }
+            string host = uri.Host;
+            if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Invalid host");
+            if (!string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                IPAddress parsedIp;
+                if (IPAddress.TryParse(host, out parsedIp))
+                {
+                    if (IsLinkLocalOrUnspecifiedIp(parsedIp))
+                        throw new InvalidOperationException("Blocked link-local or unspecified IP");
+                }
+                else
+                {
+                    IPAddress[] addrs = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
+                    if (addrs == null || addrs.Length == 0)
+                        throw new InvalidOperationException("Could not resolve host");
+                    for (int i = 0; i < addrs.Length; i++)
+                    {
+                        if (IsLinkLocalOrUnspecifiedIp(addrs[i]))
+                            throw new InvalidOperationException("Blocked link-local or unspecified IP");
+                    }
+                }
+            }
+
+            int clampedMs = timeoutMs > 0 ? Math.Min(timeoutMs, 25000) : 10000;
+            using (var cts = new CancellationTokenSource(clampedMs))
+            using (var resp = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
+            {
+                int code = (int)resp.StatusCode;
+                if (code >= 300 && code < 400)
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "status", code },
+                        { "body", "" },
+                    };
+                }
+                byte[] bytes = await ReadBytesCappedAsync(resp.Content, MaxTextBytes, cts.Token).ConfigureAwait(false);
+                string body = Encoding.UTF8.GetString(bytes);
+                if (body.IndexOf("\"subsonic-response\"", StringComparison.Ordinal) < 0)
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "status", 403 },
+                        { "body", "" },
+                    };
+                }
+                return new Dictionary<string, object>
+                {
+                    { "ok", resp.IsSuccessStatusCode },
+                    { "status", code },
+                    { "body", body },
+                };
+            }
+        }
+
+        public void SaveProtectedCookies(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return;
+            lock (_fileLock)
+            {
+                try
+                {
+                    string path = SafePath("ytm-cookies.dat");
+                    string tmp = path + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+                    byte[] plain = Encoding.UTF8.GetBytes(json);
+                    byte[] enc = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+                    File.WriteAllBytes(tmp, enc);
+                    if (File.Exists(path))
+                    {
+                        try
+                        {
+                            File.Replace(tmp, path, path + ".bak", true);
+                        }
+                        catch
+                        {
+                            File.Copy(tmp, path, true);
+                            try { File.Delete(tmp); } catch { }
+                        }
+                    }
+                    else
+                    {
+                        File.Move(tmp, path);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public string LoadProtectedCookies()
+        {
+            lock (_fileLock)
+            {
+                try
+                {
+                    string path = SafePath("ytm-cookies.dat");
+                    if (!File.Exists(path)) return null;
+                    byte[] enc = File.ReadAllBytes(path);
+                    if (enc == null || enc.Length == 0) return null;
+                    byte[] plain = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
+                    return Encoding.UTF8.GetString(plain);
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+        }
+
+        public void ClearProtectedCookies()
+        {
+            lock (_fileLock)
+            {
+                try
+                {
+                    string path = SafePath("ytm-cookies.dat");
+                    if (File.Exists(path)) File.Delete(path);
+                    if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
+                }
+                catch { }
+            }
         }
 
         public async Task<Dictionary<string, object>> HttpFetchAsync(string url, int timeoutMs, string allowedOriginOverride = null)

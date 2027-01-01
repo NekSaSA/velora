@@ -40,6 +40,7 @@ export interface SonoraBridge {
   auth: {
     getState: () => Promise<AuthState>;
     openExternalYtm: () => Promise<boolean>;
+    openYtmLogin?: () => Promise<boolean>;
     importCookies: (rawInput: string) => Promise<{
       ok: boolean;
       count?: number;
@@ -259,6 +260,7 @@ export interface SonoraBridge {
   };
   saveTextFile?: (content: string, suggestedName: string, filter?: string) => Promise<{ ok: boolean; filePath?: string }>;
   httpFetch?: (url: string, timeoutMs?: number) => Promise<{ ok: boolean; status: number; body: string }>;
+  navidromeFetch?: (url: string, timeoutMs?: number) => Promise<{ ok: boolean; status: number; body: string }>;
   runtime?: 'electron' | 'webview2';
 }
 

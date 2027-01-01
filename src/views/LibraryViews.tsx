@@ -26,7 +26,7 @@ export const LibraryTracksView: React.FC<{ mode: 'liked' | 'history' }> = ({ mod
       .then(setTracks)
       .catch(() => setTracks([]))
       .finally(() => setLoading(false));
-  }, [mode, auth.signedIn, libraryRevision]);
+  }, [mode, auth.signedIn, libraryRevision, provider]);
 
   const visibleTracks = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -165,7 +165,7 @@ export const LibraryGridView: React.FC<{ mode: 'albums' | 'artists' }> = ({ mode
         .catch(() => setArtists([]))
         .finally(() => setLoading(false));
     }
-  }, [mode, auth.signedIn, libraryRevision]);
+  }, [mode, auth.signedIn, libraryRevision, provider]);
 
   if (!auth.signedIn) {
     const svcName = provider === 'apple' ? 'Apple Music' : 'YouTube Music';

@@ -134,11 +134,14 @@ export const MobileConnectModal: React.FC = () => {
 };
 
 export const ConnectAccountModal: React.FC = () => {
-  const { showLoginModal, setShowLoginModal, showToast } = useApp();
+  const { showLoginModal, setShowLoginModal, showToast, lang } = useApp();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [rawInput, setRawInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const isRu = lang === 'ru';
+  const isDe = lang === 'de';
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -152,6 +155,16 @@ export const ConnectAccountModal: React.FC = () => {
       dlg.close();
     }
   }, [showLoginModal]);
+
+  const handleDirectLogin = async () => {
+    if (!window.sonora?.auth.openYtmLogin) return;
+    setShowLoginModal(false);
+    try {
+      await window.sonora.auth.openYtmLogin();
+    } catch {
+      showToast(isRu ? 'Не удалось открыть окно входа' : 'Could not open sign-in window');
+    }
+  };
 
   const handleOpenBrowser = async () => {
     if (window.sonora) {
@@ -169,26 +182,28 @@ export const ConnectAccountModal: React.FC = () => {
     try {
       const res = await window.sonora.auth.importCookies(rawInput);
       if (!res.ok) {
-        setError(res.error || 'Не удалось распознать сессию YouTube Music');
+        setError(res.error || (isRu ? 'Не удалось распознать сессию YouTube Music' : 'Could not parse YouTube Music session'));
         return;
       }
       if (res.needsConsent) {
         setShowLoginModal(false);
-        showToast('Cookies импортированы — подтвердите cookies в открывшемся окне YouTube Music');
+        showToast(isRu ? 'Cookies импортированы — подтвердите выбор в окне YouTube Music' : 'Cookies imported — confirm cookies in the YouTube Music window');
         return;
       }
       if (res.state && !res.state.signedIn && !res.pending) {
-        setError('Cookies импортированы, но YouTube Music всё ещё не видит вход. Попробуйте обновить страницу в браузере и скопировать свежий запрос browse.');
+        setError(isRu
+          ? 'Cookies импортированы, но вход не подтвердился. Скопируйте свежий запрос browse из окна Инкогнито.'
+          : 'Cookies imported, but YouTube Music is still signed out. Copy a fresh browse request from an Incognito window.');
         return;
       }
       setShowLoginModal(false);
       showToast(
         res.pending
-          ? 'Cookies импортированы — проверяем сессию YouTube Music…'
-          : 'Аккаунт YouTube Music успешно подключён'
+          ? (isRu ? 'Cookies сохранены — проверяем сессию…' : 'Cookies saved — verifying session…')
+          : (isRu ? 'Аккаунт YouTube Music подключён и зашифрован (DPAPI)' : 'YouTube Music connected & saved to encrypted vault')
       );
     } catch {
-      setError('Ошибка при импорте cookies. Попробуйте скопировать запрос browse ещё раз.');
+      setError(isRu ? 'Ошибка при импорте cookies.' : 'Failed to import cookies. Copy the browse request again.');
     } finally {
       setBusy(false);
     }
@@ -209,59 +224,90 @@ export const ConnectAccountModal: React.FC = () => {
       <form onSubmit={(e) => void handleSubmit(e)}>
         <div className="dialog-header">
           <h1 id="connect-account-title" className="dialog-title">
-            Подключение YouTube Music
+            {isRu ? 'Подключение YouTube Music' : isDe ? 'YouTube Music verbinden' : 'Connect YouTube Music'}
           </h1>
           <button
             type="button"
             className="icon-btn"
             onClick={() => setShowLoginModal(false)}
-            aria-label="Закрыть"
+            aria-label="Close"
           >
             <X size={18} />
           </button>
         </div>
 
         <div className="dialog-body form-stack" style={{ gap: 14 }}>
-          <p className="connect-lead">
-            Google блокирует вход во встроенных окнах, поэтому сессия переносится напрямую из вашего обычного браузера.
-          </p>
+          {window.sonora?.auth.openYtmLogin && (
+            <div className="connect-direct-card" style={{ padding: 14, borderRadius: 10, background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                {isRu ? 'Способ 1 — Прямой вход в окне Velora (рекомендуется)' : isDe ? 'Methode 1 — Direkte Anmeldung in Velora (empfohlen)' : 'Option 1 — Sign in directly in Velora (recommended)'}
+              </div>
+              <p className="connect-lead" style={{ margin: 0, fontSize: 12.5 }}>
+                {isRu
+                  ? 'Окно работает на движке Edge WebView2 — куки обновляются автоматически и сохраняются в зашифрованном хранилище Windows (DPAPI) после перезагрузки ПК.'
+                  : isDe
+                    ? 'Nutzt Edge WebView2 — Cookies erneuern sich automatisch und bleiben nach dem Neustart erhalten (DPAPI).'
+                    : 'Uses native Edge WebView2 so Google cookies auto-rotate and persist across PC reboots inside Windows DPAPI.'}
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void handleDirectLogin()}
+                >
+                  {isRu ? 'Войти в окне Velora' : isDe ? 'In Velora anmelden' : 'Sign in directly in Velora'}
+                </button>
+              </div>
+            </div>
+          )}
 
-          <ol className="connect-steps">
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+            {isRu ? 'Способ 2 — Долговечный импорт из Инкогнито (если Google отклонит окно)' : isDe ? 'Methode 2 — Inkognito-Import (hält nach Neustart)' : 'Option 2 — Reboot-proof Incognito import (fallback)'}
+          </div>
+
+          <ol className="connect-steps" style={{ marginTop: 0 }}>
             <li>
               <div>
-                Откройте YouTube Music в вашем браузере (Chrome или Edge) и убедитесь, что вы вошли в аккаунт.
+                {isRu
+                  ? 'Откройте окно Инкогнито / InPrivate (Ctrl+Shift+N) и войдите на music.youtube.com.'
+                  : isDe
+                    ? 'Inkognito-/InPrivate-Fenster (Strg+Umschalt+N) öffnen und bei music.youtube.com anmelden.'
+                    : 'Open an Incognito / InPrivate window (Ctrl+Shift+N) and sign into music.youtube.com.'}
               </div>
-              <div style={{ marginTop: 8 }}>
+              <div style={{ marginTop: 6 }}>
                 <button
                   type="button"
                   className="btn-secondary connect-open-btn"
                   onClick={() => void handleOpenBrowser()}
                 >
                   <ExternalLink size={14} />
-                  <span>Открыть music.youtube.com</span>
+                  <span>{isRu ? 'Открыть music.youtube.com' : 'Open music.youtube.com'}</span>
                 </button>
               </div>
             </li>
             <li>
-              Нажмите <code>F12</code> → вкладка <strong>Сеть (Network)</strong> → обновите страницу (<code>F5</code>) → введите в фильтр <code>browse</code>.
+              {isRu
+                ? <>Нажмите <code>F12</code> → <strong>Network</strong> → <code>F5</code> → фильтр <code>browse</code> → правый клик → <strong>Copy as cURL (bash)</strong>.</>
+                : <>Press <code>F12</code> → <strong>Network</strong> → <code>F5</code> → filter <code>browse</code> → right-click → <strong>Copy as cURL (bash)</strong>.</>}
             </li>
             <li>
-              Нажмите правой кнопкой по запросу <code>browse</code> → <strong>Копировать → Копировать как cURL (bash)</strong> (или <strong>cURL (cmd)</strong> / <strong>fetch (Node.js)</strong> — не обычный <code>fetch</code>) и вставьте ниже.
+              {isRu
+                ? <>Вставьте запрос ниже и <strong>просто закройте окно Инкогнито</strong> (не нажимайте «Выйти») — браузер не будет сбрасывать сессию после перезагрузки.</>
+                : <>Paste below, then <strong>simply close the Incognito window</strong> (do not click Sign out) so your main browser never rotates Velora&apos;s session.</>}
             </li>
           </ol>
 
           <label className="form-label">
-            <span>Данные запроса из браузера</span>
+            <span>{isRu ? 'Данные запроса из браузера' : 'Browser request data'}</span>
             <textarea
               className="field-textarea"
-              rows={5}
-              placeholder="Вставьте сюда скопированный cURL, fetch или строку Cookie…"
+              rows={4}
+              placeholder={isRu ? 'Вставьте скопированный cURL (bash/cmd) или Cookie…' : 'Paste copied cURL (bash/cmd) or Cookie string…'}
               value={rawInput}
               onChange={(e) => {
                 setRawInput(e.target.value);
                 if (error) setError(null);
               }}
-              autoFocus
               spellCheck={false}
             />
           </label>
@@ -279,10 +325,10 @@ export const ConnectAccountModal: React.FC = () => {
             className="btn-secondary"
             onClick={() => setShowLoginModal(false)}
           >
-            Отмена
+            {isRu ? 'Отмена' : 'Cancel'}
           </button>
           <button type="submit" className="btn-primary" disabled={busy || !rawInput.trim()}>
-            {busy ? 'Подключаем…' : 'Подключить аккаунт'}
+            {busy ? (isRu ? 'Подключаем…' : 'Connecting…') : (isRu ? 'Импортировать сессию' : 'Import session')}
           </button>
         </div>
       </form>

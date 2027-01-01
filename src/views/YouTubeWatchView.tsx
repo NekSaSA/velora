@@ -107,6 +107,7 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
     sponsorSegments,
     lastSkippedSponsor,
     undoLastSponsorSkip,
+    dismissSponsorUndo,
     bookmarks,
     addBookmark,
     removeBookmark,
@@ -752,9 +753,19 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
           {lastSkippedSponsor && (
             <div className="yt-sponsor-undo">
               <span>SponsorBlock skipped {lastSkippedSponsor.label}</span>
-              <button type="button" className="btn-ghost" onClick={undoLastSponsorSkip}>
-                Undo
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <button type="button" className="btn-ghost" onClick={undoLastSponsorSkip}>
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Dismiss"
+                  onClick={dismissSponsorUndo}
+                >
+                  <X size={14} />
+                </button>
+              </div>
             </div>
           )}
         </div>

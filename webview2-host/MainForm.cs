@@ -41,9 +41,9 @@ namespace SonoraHost
         private string _appleBootScript = "";
         private string _ytmBootScript = "";
         private string _ytVideoBootScript = "";
-        private bool _appleInitializing;
-        private bool _ytmInitializing;
-        private bool _ytVideoInitializing;
+        private Task _appleInitTask;
+        private Task _ytmInitTask;
+        private Task _ytVideoInitTask;
         private AppleLoginForm _appleLoginForm;
         private AppleLoginForm _ytmConsentForm;
         private AppleLoginForm _ytVideoConsentForm;
@@ -112,6 +112,10 @@ namespace SonoraHost
                 try { if (_ytmConsentForm != null && !_ytmConsentForm.IsDisposed) _ytmConsentForm.Close(); } catch { }
                 try { if (_ytVideoConsentForm != null && !_ytVideoConsentForm.IsDisposed) _ytVideoConsentForm.Close(); } catch { }
                 try { if (_videoPipForm != null && !_videoPipForm.IsDisposed) _videoPipForm.Close(); } catch { }
+                try { if (_webPlayerView != null && !_webPlayerView.IsDisposed) _webPlayerView.Dispose(); } catch { }
+                try { if (_ytVideoView != null && !_ytVideoView.IsDisposed) _ytVideoView.Dispose(); } catch { }
+                try { if (_ytmView != null && !_ytmView.IsDisposed) _ytmView.Dispose(); } catch { }
+                try { if (_appleView != null && !_appleView.IsDisposed) _appleView.Dispose(); } catch { }
                 _discord.Dispose();
                 _storage.Dispose();
                 if (_appIcon != null) { try { _appIcon.Dispose(); } catch { } }
@@ -120,6 +124,12 @@ namespace SonoraHost
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x0016 && m.WParam != IntPtr.Zero) // WM_ENDSESSION
+            {
+                SaveWindowBoundsToSettings();
+                base.WndProc(ref m);
+                return;
+            }
             if (m.Msg == NativeWin32.WM_NCHITTEST)
             {
                 IntPtr ht = NativeWin32.HitTestResizeBorder(this, m.LParam, 6);
@@ -612,6 +622,8 @@ namespace SonoraHost
                 // CORS-free HTTP fetch (LRCLIB, Google Translate) & Artwork DataURL
                 case "rpc:httpFetch":
                     return await _storage.HttpFetchAsync(GetStr(p, "url"), GetInt(p, "timeoutMs", 8000));
+                case "navidrome:fetch":
+                    return await _storage.SubsonicFetchAsync(GetStr(p, "url"), GetInt(p, "timeoutMs", 10000));
                 case "art:fetchDataUrl":
                     return await _storage.FetchDataUrlAsync(GetStr(p, "url"));
 
@@ -815,9 +827,27 @@ namespace SonoraHost
                         _ytmBootScript = GetStr(p, "script");
                     await EnsureYtmEngineAsync();
                     OpenYtmConsentDialog(
-                        "YouTube Music — проверка плеера",
-                        "Здесь можно подтвердить cookies или проверить воспроизведение YouTube Music напрямую."
+                        "YouTube Music — player window",
+                        "Confirm cookies or check YouTube Music playback directly below."
                     );
+                    return true;
+
+                case "auth:openYtmLogin":
+                    if (p.ContainsKey("script") && !string.IsNullOrEmpty(GetStr(p, "script")))
+                        _ytmBootScript = GetStr(p, "script");
+                    await EnsureYtmEngineAsync();
+                    OpenYtmConsentDialog(
+                        "Sign in to YouTube Music",
+                        "Sign in with your Google account below — this window closes automatically once YouTube Music loads."
+                    );
+                    if (_ytmView != null && _ytmView.CoreWebView2 != null)
+                    {
+                        _ytmReady = false;
+                        _ytmConsentRequired = false;
+                        _ytmView.CoreWebView2.Navigate(
+                            "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&uilel=3&passive=false&hl=en&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+                        );
+                    }
                     return true;
 
                 case "auth:importYtmCookies":
@@ -827,6 +857,7 @@ namespace SonoraHost
                     return await ImportYtmCookiesAsync(p);
 
                 case "auth:signOutYtm":
+                    _storage.ClearProtectedCookies();
                     if (_ytmView != null && _ytmView.CoreWebView2 != null)
                     {
                         try
@@ -908,17 +939,15 @@ namespace SonoraHost
                 }
                 return;
             }
-            if (_appleInitializing)
+            if (_appleInitTask == null)
             {
-                int waited = 0;
-                while (_appleInitializing && waited < 10000)
-                {
-                    await Task.Delay(100);
-                    waited += 100;
-                }
-                return;
+                _appleInitTask = InitAppleEngineCoreAsync();
             }
-            _appleInitializing = true;
+            await _appleInitTask;
+        }
+
+        private async Task InitAppleEngineCoreAsync()
+        {
             try
             {
                 _appleView = new WebView2
@@ -957,26 +986,37 @@ namespace SonoraHost
 
                 core.Navigate("https://music.apple.com/" + _appleStorefront);
             }
+            catch
+            {
+                try
+                {
+                    if (_appleView != null)
+                    {
+                        Controls.Remove(_appleView);
+                        _appleView.Dispose();
+                    }
+                }
+                catch { }
+                _appleView = null;
+            }
             finally
             {
-                _appleInitializing = false;
+                _appleInitTask = null;
             }
         }
 
         private async Task EnsureYtmEngineAsync()
         {
             if (_ytmView != null && _ytmView.CoreWebView2 != null) return;
-            if (_ytmInitializing)
+            if (_ytmInitTask == null)
             {
-                int waited = 0;
-                while (_ytmInitializing && waited < 10000)
-                {
-                    await Task.Delay(100);
-                    waited += 100;
-                }
-                return;
+                _ytmInitTask = InitYtmEngineCoreAsync();
             }
-            _ytmInitializing = true;
+            await _ytmInitTask;
+        }
+
+        private async Task InitYtmEngineCoreAsync()
+        {
             try
             {
                 _ytmView = new WebView2
@@ -1025,7 +1065,8 @@ namespace SonoraHost
                     if (url.StartsWith("https://music.youtube.com", StringComparison.OrdinalIgnoreCase))
                     {
                         _ytmConsentRequired = false;
-                        if (_ytmConsentForm != null && !_ytmConsentForm.IsDisposed)
+                        bool wasDialogOpen = _ytmConsentForm != null && !_ytmConsentForm.IsDisposed;
+                        if (wasDialogOpen)
                         {
                             _ytmConsentAutoClosing = true;
                             SafeBeginInvoke(() =>
@@ -1038,6 +1079,12 @@ namespace SonoraHost
                             try { await core.ExecuteScriptAsync(_ytmBootScript); } catch { }
                         }
                         _ytmReady = true;
+                        try { await SnapshotYtmCookiesToVaultAsync(); } catch { }
+                        if (wasDialogOpen && _ytVideoView != null && _ytVideoView.CoreWebView2 != null)
+                        {
+                            _ytVideoReady = false;
+                            try { _ytVideoView.CoreWebView2.Navigate("https://www.youtube.com"); } catch { }
+                        }
                         DiagLog("ytm:navigated url=" + url + " ok=" + e.IsSuccess);
                         PushUiEvent("ytm:navigated", new Dictionary<string, object> { { "ok", e.IsSuccess }, { "url", url } });
                     }
@@ -1048,6 +1095,8 @@ namespace SonoraHost
                     }
                 };
 
+                try { await RestoreYtmCookiesFromVaultIfMissingAsync(core); } catch { }
+
                 core.Navigate("https://music.youtube.com");
                 int waitMs = 0;
                 while (!_ytmReady && !_ytmConsentRequired && waitMs < 8000)
@@ -1056,9 +1105,22 @@ namespace SonoraHost
                     waitMs += 100;
                 }
             }
+            catch
+            {
+                try
+                {
+                    if (_ytmView != null)
+                    {
+                        Controls.Remove(_ytmView);
+                        _ytmView.Dispose();
+                    }
+                }
+                catch { }
+                _ytmView = null;
+            }
             finally
             {
-                _ytmInitializing = false;
+                _ytmInitTask = null;
             }
         }
 
@@ -1074,18 +1136,14 @@ namespace SonoraHost
                 bool isYtVideoSender = _ytVideoView != null && _ytVideoView.CoreWebView2 == senderCore;
                 if (!isAppleSender && !isYtmSender && !isYtVideoSender) return;
 
-                bool originOk =
-                    (isAppleSender && srcUri.StartsWith("https://music.apple.com", StringComparison.OrdinalIgnoreCase)) ||
-                    (isYtmSender && srcUri.StartsWith("https://music.youtube.com", StringComparison.OrdinalIgnoreCase)) ||
-                    (isYtVideoSender && srcUri.StartsWith("https://www.youtube.com", StringComparison.OrdinalIgnoreCase));
-                if (!originOk) return;
-
                 string raw = e.TryGetWebMessageAsString();
                 if (string.IsNullOrEmpty(raw)) return;
                 var msg = _json.Deserialize<Dictionary<string, object>>(raw);
                 if (msg == null) return;
                 string source = GetStr(msg, "source");
 
+                // Resolve C#-initiated eval replies even when on consent/login pages so callers
+                // receive { onOrigin: false } immediately instead of hanging 20-25 seconds.
                 if (source == "sonora-eval-res")
                 {
                     string reqId = GetStr(msg, "reqId");
@@ -1105,6 +1163,12 @@ namespace SonoraHost
                     }
                     return;
                 }
+
+                bool originOk =
+                    (isAppleSender && srcUri.StartsWith("https://music.apple.com", StringComparison.OrdinalIgnoreCase)) ||
+                    (isYtmSender && srcUri.StartsWith("https://music.youtube.com", StringComparison.OrdinalIgnoreCase)) ||
+                    (isYtVideoSender && srcUri.StartsWith("https://www.youtube.com", StringComparison.OrdinalIgnoreCase));
+                if (!originOk) return;
 
                 string ev = GetStr(msg, "event");
                 object payload = msg.ContainsKey("payload") ? msg["payload"] : null;
@@ -1265,6 +1329,7 @@ namespace SonoraHost
             {
                 try
                 {
+                    _ytmView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
                     _ytmView.CoreWebView2.ExecuteScriptAsync(
                         "window.__SONORA_YTM_INSPECT_MODE__ = true; (function(){ var s = document.getElementById('sonora-engine-css'); if (s && s.parentNode) s.parentNode.removeChild(s); })();"
                     );
@@ -1278,17 +1343,26 @@ namespace SonoraHost
                 _ytmView,
                 this,
                 _appIcon,
-                string.IsNullOrEmpty(title) ? "Подтверждение cookies — YouTube Music" : title,
-                string.IsNullOrEmpty(hint) ? "Подтвердите выбор cookies YouTube Music ниже — после этого окно закроется автоматически." : hint
+                string.IsNullOrEmpty(title) ? "YouTube Music — cookies & sign-in" : title,
+                string.IsNullOrEmpty(hint) ? "Confirm cookies or sign in below — this window closes automatically." : hint
             );
-            _ytmConsentForm.FormClosed += (s, e) =>
+            _ytmConsentForm.FormClosed += async (s, e) =>
             {
                 bool autoClosed = _ytmConsentAutoClosing;
                 _ytmConsentAutoClosing = false;
                 _ytmConsentForm = null;
                 if (_ytmView != null && _ytmView.CoreWebView2 != null)
                 {
-                    try { _ytmView.CoreWebView2.ExecuteScriptAsync("window.__SONORA_YTM_INSPECT_MODE__ = false;"); } catch { }
+                    try
+                    {
+                        if (string.IsNullOrWhiteSpace(_smokeOutDir))
+                        {
+                            _ytmView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                        }
+                        await _ytmView.CoreWebView2.ExecuteScriptAsync("window.__SONORA_YTM_INSPECT_MODE__ = false;");
+                    }
+                    catch { }
+                    try { await SnapshotYtmCookiesToVaultAsync(); } catch { }
                 }
                 if (_uiView != null && !_uiView.IsDisposed) _uiView.BringToFront();
                 PushUiEvent("ytm:windowClosed", new Dictionary<string, object> { { "autoClosed", autoClosed } });
@@ -1309,17 +1383,15 @@ namespace SonoraHost
         private async Task EnsureYtVideoEngineAsync()
         {
             if (_ytVideoView != null && _ytVideoView.CoreWebView2 != null) return;
-            if (_ytVideoInitializing)
+            if (_ytVideoInitTask == null)
             {
-                int waited = 0;
-                while (_ytVideoInitializing && waited < 10000)
-                {
-                    await Task.Delay(100);
-                    waited += 100;
-                }
-                return;
+                _ytVideoInitTask = InitYtVideoEngineCoreAsync();
             }
-            _ytVideoInitializing = true;
+            await _ytVideoInitTask;
+        }
+
+        private async Task InitYtVideoEngineCoreAsync()
+        {
             try
             {
                 _ytVideoView = new WebView2
@@ -1400,9 +1472,22 @@ namespace SonoraHost
                     waitMs += 100;
                 }
             }
+            catch
+            {
+                try
+                {
+                    if (_ytVideoView != null)
+                    {
+                        Controls.Remove(_ytVideoView);
+                        _ytVideoView.Dispose();
+                    }
+                }
+                catch { }
+                _ytVideoView = null;
+            }
             finally
             {
-                _ytVideoInitializing = false;
+                _ytVideoInitTask = null;
             }
         }
 
@@ -1813,6 +1898,131 @@ namespace SonoraHost
             _ytmView.BringToFront();
         }
 
+        private static readonly HashSet<string> GoogleMirrorCookieNames = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "SID", "HSID", "SSID", "APISID", "SAPISID",
+            "__Secure-1PSID", "__Secure-3PSID",
+            "__Secure-1PAPISID", "__Secure-3PAPISID",
+            "__Secure-1PSIDTS", "__Secure-3PSIDTS",
+            "__Secure-1PSIDCC", "__Secure-3PSIDCC",
+            "SIDCC", "LOGIN_INFO", "SOCS", "CONSENT", "PREF"
+        };
+
+        private static bool IsGoogleAuthCookieName(string name)
+        {
+            return string.Equals(name, "SAPISID", StringComparison.Ordinal) ||
+                   string.Equals(name, "__Secure-1PAPISID", StringComparison.Ordinal) ||
+                   string.Equals(name, "__Secure-3PAPISID", StringComparison.Ordinal) ||
+                   string.Equals(name, "SID", StringComparison.Ordinal) ||
+                   string.Equals(name, "__Secure-1PSID", StringComparison.Ordinal) ||
+                   string.Equals(name, "__Secure-3PSID", StringComparison.Ordinal);
+        }
+
+        private async Task SnapshotYtmCookiesToVaultAsync()
+        {
+            if (_ytmView == null || _ytmView.CoreWebView2 == null) return;
+            var cm = _ytmView.CoreWebView2.CookieManager;
+            string[] origins = new[] { "https://music.youtube.com", "https://www.youtube.com", "https://google.com", "https://accounts.google.com" };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<Dictionary<string, object>>();
+            bool hasAuth = false;
+
+            foreach (var origin in origins)
+            {
+                try
+                {
+                    var cookies = await cm.GetCookiesAsync(origin);
+                    foreach (var c in cookies)
+                    {
+                        if (c == null || string.IsNullOrEmpty(c.Name) || string.IsNullOrEmpty(c.Value)) continue;
+                        string key = (c.Domain ?? "") + "|" + (c.Path ?? "/") + "|" + c.Name;
+                        if (!seen.Add(key)) continue;
+                        if (IsGoogleAuthCookieName(c.Name)) hasAuth = true;
+                        list.Add(new Dictionary<string, object>
+                        {
+                            { "name", c.Name },
+                            { "value", c.Value },
+                            { "domain", c.Domain ?? ".youtube.com" },
+                            { "path", c.Path ?? "/" },
+                            { "isHttpOnly", c.IsHttpOnly },
+                            { "isSecure", c.IsSecure },
+                            { "sameSite", c.SameSite.ToString() },
+                        });
+                    }
+                }
+                catch { }
+            }
+
+            if (hasAuth && list.Count > 0)
+            {
+                _storage.SaveProtectedCookies(_json.Serialize(list));
+            }
+        }
+
+        private async Task RestoreYtmCookiesFromVaultIfMissingAsync(CoreWebView2 core)
+        {
+            if (core == null) return;
+            var cm = core.CookieManager;
+            try
+            {
+                var existing = await cm.GetCookiesAsync("https://music.youtube.com");
+                foreach (var c in existing)
+                {
+                    if (c != null && !string.IsNullOrEmpty(c.Value) &&
+                        (string.Equals(c.Name, "SAPISID", StringComparison.Ordinal) ||
+                         string.Equals(c.Name, "__Secure-1PAPISID", StringComparison.Ordinal) ||
+                         string.Equals(c.Name, "__Secure-3PAPISID", StringComparison.Ordinal)))
+                    {
+                        return;
+                    }
+                }
+            }
+            catch { }
+
+            string raw = _storage.LoadProtectedCookies();
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var saved = _json.Deserialize<List<Dictionary<string, object>>>(raw);
+            if (saved == null || saved.Count == 0) return;
+
+            int restored = 0;
+            DateTime expiry = DateTime.UtcNow.AddDays(365);
+            foreach (var item in saved)
+            {
+                if (item == null) continue;
+                string name = GetStr(item, "name");
+                string val = GetStr(item, "value");
+                string domain = GetStr(item, "domain", ".youtube.com");
+                string path = GetStr(item, "path", "/");
+                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(val)) continue;
+                string dl = (domain ?? "").ToLowerInvariant();
+                bool domainAllowed =
+                    dl == ".youtube.com" || dl == "music.youtube.com" || dl == "www.youtube.com" ||
+                    dl == "youtube.com" || dl == ".google.com" || dl == "google.com" ||
+                    dl == "accounts.google.com";
+                if (!domainAllowed) continue;
+                try
+                {
+                    var cookie = cm.CreateCookie(name, val, domain, string.IsNullOrEmpty(path) ? "/" : path);
+                    cookie.IsSecure = GetBool(item, "isSecure") || name.StartsWith("__Secure-", StringComparison.Ordinal) || name.StartsWith("__Host-", StringComparison.Ordinal);
+                    cookie.IsHttpOnly = GetBool(item, "isHttpOnly");
+                    string ss = GetStr(item, "sameSite", "Lax");
+                    cookie.SameSite = ss == "None"
+                        ? CoreWebView2CookieSameSiteKind.None
+                        : ss == "Strict"
+                            ? CoreWebView2CookieSameSiteKind.Strict
+                            : CoreWebView2CookieSameSiteKind.Lax;
+                    cookie.Expires = expiry;
+                    cm.AddOrUpdateCookie(cookie);
+                    restored++;
+                }
+                catch { }
+            }
+            if (restored > 0)
+            {
+                DiagLog("ytm:vaultRestored count=" + restored);
+            }
+        }
+
         private async Task<object> ImportYtmCookiesAsync(Dictionary<string, object> p)
         {
             if (_ytmView == null || _ytmView.CoreWebView2 == null)
@@ -1828,7 +2038,7 @@ namespace SonoraHost
             int count = 0;
             int authCount = 0;
             var skipped = new List<string>();
-            DateTime expiry = DateTime.UtcNow.AddDays(30);
+            DateTime expiry = DateTime.UtcNow.AddDays(365);
             foreach (var obj in cookies)
             {
                 var c = obj as Dictionary<string, object>;
@@ -1866,15 +2076,17 @@ namespace SonoraHost
                     count++;
                     if (isAuthCookie && !string.IsNullOrEmpty(val)) authCount++;
 
-                    if (string.Equals(name, "SOCS", StringComparison.Ordinal) ||
-                        string.Equals(name, "CONSENT", StringComparison.Ordinal))
+                    // Mirror Google-wide auth & rotation cookies onto .google.com so RotateCookies can renew PSIDTS
+                    if (!isHostPrefixed && GoogleMirrorCookieNames.Contains(name))
                     {
                         try
                         {
+                            bool isConsent = string.Equals(name, "SOCS", StringComparison.Ordinal) ||
+                                             string.Equals(name, "CONSENT", StringComparison.Ordinal);
                             var gCookie = cm.CreateCookie(name, val, ".google.com", "/");
                             gCookie.IsSecure = true;
-                            gCookie.IsHttpOnly = false;
-                            gCookie.SameSite = CoreWebView2CookieSameSiteKind.None;
+                            gCookie.IsHttpOnly = isConsent ? false : !needsJsRead;
+                            gCookie.SameSite = isConsent ? CoreWebView2CookieSameSiteKind.None : sameSite;
                             gCookie.Expires = expiry;
                             cm.AddOrUpdateCookie(gCookie);
                         }
@@ -1900,6 +2112,7 @@ namespace SonoraHost
                     { "error", "Failed to import YouTube auth cookies (SAPISID) into WebView2" }
                 };
             }
+            try { await SnapshotYtmCookiesToVaultAsync(); } catch { }
             _ytmReady = false;
             _ytmConsentRequired = false;
             DiagLog("auth:importYtmCookies count=" + count + " authCount=" + authCount);

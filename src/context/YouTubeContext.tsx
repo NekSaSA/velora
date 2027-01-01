@@ -111,6 +111,7 @@ interface YouTubeContextValue {
   sponsorSegments: YtSponsorSegment[];
   lastSkippedSponsor: { label: string; backSec: number; uuid: string } | null;
   undoLastSponsorSkip: () => void;
+  dismissSponsorUndo: () => void;
   bookmarks: YtBookmark[];
   addBookmark: (note: string) => void;
   removeBookmark: (id: string) => void;
@@ -1099,6 +1100,16 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLastSkippedSponsor(null);
   }, [lastSkippedSponsor, seek]);
 
+  const dismissSponsorUndo = useCallback(() => {
+    setLastSkippedSponsor(null);
+  }, []);
+
+  useEffect(() => {
+    if (!lastSkippedSponsor) return;
+    const timer = window.setTimeout(() => setLastSkippedSponsor(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [lastSkippedSponsor]);
+
   const bookmarks = activeVideo ? bookmarksByVideo[activeVideo.videoId] || [] : [];
 
   const addBookmark = useCallback(
@@ -1212,6 +1223,7 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sponsorSegments,
         lastSkippedSponsor,
         undoLastSponsorSkip,
+        dismissSponsorUndo,
         bookmarks,
         addBookmark,
         removeBookmark,

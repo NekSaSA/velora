@@ -231,7 +231,8 @@ test('webview2Bridge auth sync guards apple:loginClosed, provider.set refresh, a
   const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
   assert.ok(bridgeSrc.includes("onEvent('apple:loginClosed'"), 'Must handle apple:loginClosed');
   assert.ok(bridgeSrc.includes('payload?.reloadedYtm'), 'Must defer auth refresh when _ytmView is reloading');
-  assert.ok(bridgeSrc.includes('if (payload?.autoClosed) return;'), 'Must skip duplicate refresh on auto-closed consent dialog');
+  assert.ok(bridgeSrc.includes('if (payload?.autoClosed)'), 'Must handle auto-closed consent/login dialog');
+  assert.ok(bridgeSrc.includes('window.setTimeout(() => {') && bridgeSrc.includes('void refreshYtmAuth(true);'), 'Must defer auth refresh on auto-closed consent/login dialog');
   assert.ok(bridgeSrc.includes('if (st.onOrigin === false)'), 'Must not mark signed out on non-YTM origin');
   assert.ok(bridgeSrc.includes("if (getProvider() === 'ytm') {\n          emitLocal('auth:changed', ytmState);") || bridgeSrc.includes("if (getProvider() === 'ytm') {\r\n          emitLocal('auth:changed', ytmState);"), 'Must not emit Apple state when importing YTM cookies');
   assert.ok(bridgeSrc.includes('await refreshYtmAuth(true);'), 'Must refresh YTM auth on provider switch');

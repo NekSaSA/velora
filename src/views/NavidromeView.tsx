@@ -33,7 +33,7 @@ export const NavidromeView: React.FC = () => {
   const [selectedHeading, setSelectedHeading] = useState<string | null>(null);
 
   const fetchSubsonic = useCallback(async (cfg: SubsonicConfig, endpoint: string, params?: Record<string, string | number>) => {
-    const fetcher = window.sonora?.httpFetch;
+    const fetcher = window.sonora?.navidromeFetch || window.sonora?.httpFetch;
     if (!fetcher) throw new Error('HTTP bridge unavailable');
     const reqUrl = buildSubsonicUrl(cfg, endpoint, params);
     const res = await fetcher(reqUrl, 10000);

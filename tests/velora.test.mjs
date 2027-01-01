@@ -158,3 +158,14 @@ test('romanizeLine resets prolonged vowel across whitespace and maps ゔ', () =>
   assert.equal(rom.romanizeLine('か ーか'), 'ka ka');
   assert.equal(rom.romanizeLine('ゔぁ'), 'vua');
 });
+
+test('v3.0.2 bridge guards and APP_VERSION match release', () => {
+  assert.equal(upd.APP_VERSION, '3.0.2');
+  const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
+  assert.ok(bridgeSrc.includes("'navidrome:fetch'"));
+  assert.ok(bridgeSrc.includes("'auth:openYtmLogin'"));
+  assert.ok(bridgeSrc.includes('settingsSaveChain'));
+  const evalIdx = bridgeSrc.indexOf('await ytVideoEval(');
+  const clearIdx = bridgeSrc.indexOf('if (activeYtStartSec === sentStartSec) activeYtStartSec = 0;');
+  assert.ok(evalIdx !== -1 && clearIdx > evalIdx);
+});

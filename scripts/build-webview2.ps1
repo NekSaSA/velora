@@ -31,7 +31,7 @@ if ($LASTEXITCODE -ne 0) { throw "vite build failed with exit code $LASTEXITCODE
 
 $OutRoot = Join-Path $Root $OutDir
 $PortableDir = Join-Path $OutRoot "Velora-Portable"
-$ZipPath = Join-Path $OutRoot "Velora-3.0.1-Portable.zip"
+$ZipPath = Join-Path $OutRoot "Velora-3.0.2-Portable.zip"
 
 if (Test-Path $PortableDir) { Remove-Item $PortableDir -Recurse -Force }
 if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
@@ -57,6 +57,7 @@ $CscArgs = @(
     "/r:System.Drawing.dll",
     "/r:System.Windows.Forms.dll",
     "/r:System.Net.Http.dll",
+    "/r:System.Security.dll",
     "/r:System.Web.Extensions.dll",
     "/r:System.IO.Compression.dll",
     "/r:System.IO.Compression.FileSystem.dll"

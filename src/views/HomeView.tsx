@@ -54,7 +54,7 @@ export const HomeView: React.FC = () => {
 
   useEffect(() => {
     void loadHome();
-  }, [auth.signedIn, libraryRevision]);
+  }, [auth.signedIn, libraryRevision, provider]);
 
   const greeting = useMemo(() => {
     const h = new Date().getHours();

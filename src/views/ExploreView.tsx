@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import type { Shelf } from '../../electron/services/types';
 import { ShelfRow } from '../components/ShelfRow';
+import { useApp } from '../context/AppContext';
 
 export const ExploreView: React.FC = () => {
+  const { provider, libraryRevision, auth, t } = useApp();
   const [shelves, setShelves] = useState<Shelf[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -17,14 +19,14 @@ export const ExploreView: React.FC = () => {
       .then(setShelves)
       .catch(() => setShelves([]))
       .finally(() => setLoading(false));
-  }, []);
+  }, [provider, libraryRevision, auth.signedIn]);
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Обзор</h1>
-          <p className="page-subtitle">Новые релизы, чарты и подборки по настроению</p>
+          <h1 className="page-title">{t('nav.explore')}</h1>
+          <p className="page-subtitle">New releases, charts, and mood collections</p>
         </div>
       </div>
 
@@ -36,8 +38,8 @@ export const ExploreView: React.FC = () => {
         </div>
       ) : shelves.length === 0 ? (
         <div className="empty-state">
-          <h3>Подборки сейчас недоступны</h3>
-          <p>Проверьте подключение к интернету и попробуйте снова</p>
+          <h3>Explore shelves are unavailable right now</h3>
+          <p>Check your internet connection and try again.</p>
         </div>
       ) : (
         shelves.map((shelf) => <ShelfRow key={shelf.id} shelf={shelf} />)
