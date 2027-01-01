@@ -12,6 +12,7 @@ export const QueueDrawer: React.FC = () => {
     currentTrack,
     stageOpen,
     queueOpen,
+    setStageOpen,
     setQueueOpen,
     toggleAutoplay,
     clearUpcomingQueue,
@@ -82,7 +83,13 @@ export const QueueDrawer: React.FC = () => {
                   {currentTrack.title}
                 </div>
                 <div className="track-artist">
-                  <ArtistLinks artists={currentTrack.artists} />
+                  <ArtistLinks
+                    artists={currentTrack.artists}
+                    onNavigate={() => {
+                      setStageOpen(false);
+                      setQueueOpen(false);
+                    }}
+                  />
                 </div>
               </div>
               <div />
@@ -144,7 +151,13 @@ export const QueueDrawer: React.FC = () => {
                 <div className="track-main">
                   <div className="track-title">{track.title}</div>
                   <div className="track-artist">
-                    <ArtistLinks artists={track.artists} />
+                    <ArtistLinks
+                      artists={track.artists}
+                      onNavigate={() => {
+                        setStageOpen(false);
+                        setQueueOpen(false);
+                      }}
+                    />
                   </div>
                 </div>
                 <button

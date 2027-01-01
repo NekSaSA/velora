@@ -314,6 +314,33 @@ export class YtmApiService {
   }
 
   async getArtist(browseId: string): Promise<ArtistDetail> {
+    if (browseId.startsWith('lookup:')) {
+      let name = browseId.slice('lookup:'.length);
+      try {
+        name = decodeURIComponent(name);
+      } catch {
+        // keep raw name when literal '%' is present
+      }
+      const clean = name.trim();
+      if (!clean) throw new Error('Artist not found');
+      const search = await this.search(clean);
+      const lower = clean.toLowerCase();
+      const matched =
+        search.artists.find((a) => a.name.toLowerCase() === lower) ||
+        search.artists[0];
+      if (matched && matched.browseId && !matched.browseId.startsWith('lookup:')) {
+        return this.getArtist(matched.browseId);
+      }
+      return {
+        browseId,
+        name: clean,
+        thumbnail: search.tracks[0]?.thumbnail || search.albums[0]?.thumbnail || '',
+        topTracks: search.tracks.slice(0, 15),
+        albums: search.albums.slice(0, 12),
+        singles: [],
+        relatedArtists: [],
+      };
+    }
     const json = await this.request('browse', { browseId });
     return parseArtistDetail(json, browseId);
   }

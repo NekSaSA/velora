@@ -111,6 +111,7 @@ export const ShelfRow: React.FC<ShelfRowProps> = ({ shelf }) => {
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   void openItem(item);
@@ -146,6 +147,7 @@ export const ShelfRow: React.FC<ShelfRowProps> = ({ shelf }) => {
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   void openItem(item);

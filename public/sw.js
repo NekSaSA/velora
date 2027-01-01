@@ -1,4 +1,4 @@
-const CACHE_NAME = 'velora-shell-v1';
+const CACHE_NAME = 'velora-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -73,7 +73,27 @@ self.addEventListener('fetch', (event) => {
     return url.pathname === resolved;
   });
 
-  if (isAsset || isShell) {
+  if (isShell) {
+    // Stale-while-revalidate so manifest/icons refresh cleanly across releases
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(request).then((cached) => {
+          const network = fetch(request)
+            .then((response) => {
+              if (response.ok && response.status === 200) {
+                cache.put(request, response.clone());
+              }
+              return response;
+            })
+            .catch(() => cached);
+          return cached || network;
+        }),
+      ),
+    );
+    return;
+  }
+
+  if (isAsset) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;

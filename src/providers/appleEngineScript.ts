@@ -20,6 +20,7 @@ export const APPLE_ENGINE_SCRIPT = String.raw`(() => {
   let previewAudio = null;
   let hookedMk = null;
   let lastAuthStateKey = '';
+  let queueLoadDepth = 0;
 
   function post(event, payload) {
     try {
@@ -136,6 +137,7 @@ export const APPLE_ENGINE_SCRIPT = String.raw`(() => {
       });
       mk.addEventListener('playbackStateDidChange', () => {
         emitTick();
+        if (queueLoadDepth > 0) return;
         const st = mk.playbackState;
         // MusicKit v3 playbackState: 10 = completed, 5 = ended
         if ((st === 10 || st === 5) && activeId && !activeIsPreview && endReportedFor !== activeId) {
@@ -288,94 +290,106 @@ export const APPLE_ENGINE_SCRIPT = String.raw`(() => {
     endReportedFor = '';
     desiredPlaying = true;
     const mk = getMk();
+    queueLoadDepth++;
 
-    // If authorized (or live radio station) and MusicKit exists -> play full DRM track via MusicKit v3
-    const canFullPlay = Boolean(mk && (mk.isAuthorized || mk.musicUserToken || kind === 'station'));
-    if (canFullPlay) {
-      activeIsPreview = false;
-      await stopPreview();
-      try {
-        mk.autoplayEnabled = false;
-      } catch {}
-      try {
-        mk.volume = volume;
-      } catch {}
+    try {
+      // If authorized (or live radio station) and MusicKit exists -> play full DRM track via MusicKit v3
+      const canFullPlay = Boolean(mk && (mk.isAuthorized || mk.musicUserToken || kind === 'station'));
+      if (canFullPlay) {
+        activeIsPreview = false;
+        await stopPreview();
+        try {
+          mk.autoplayEnabled = false;
+        } catch {}
+        try {
+          mk.volume = volume;
+        } catch {}
 
-      const specs = [];
-      if (kind === 'station' || activeId.startsWith('ra.')) {
-        specs.push({ station: activeId, startPlaying: true });
-        specs.push({ station: activeId });
-      } else if (isLibrary || activeId.startsWith('i.')) {
-        if (catId) {
-          specs.push({ song: catId, startPlaying: true });
-          specs.push({ songs: [catId], startPlaying: true });
+        const specs = [];
+        if (kind === 'station' || activeId.startsWith('ra.')) {
+          specs.push({ station: activeId, startPlaying: true });
+          specs.push({ station: activeId });
+        } else if (isLibrary || activeId.startsWith('i.')) {
+          if (catId) {
+            specs.push({ song: catId, startPlaying: true });
+            specs.push({ songs: [catId], startPlaying: true });
+          }
+          specs.push({ song: activeId, startPlaying: true });
+          specs.push({ songs: [activeId], startPlaying: true });
+          specs.push({ librarySong: activeId, startPlaying: true });
+          specs.push({ librarySongs: [activeId], startPlaying: true });
+        } else {
+          specs.push({ song: activeId, startPlaying: true });
+          specs.push({ songs: [activeId], startPlaying: true });
         }
-        specs.push({ song: activeId, startPlaying: true });
-        specs.push({ songs: [activeId], startPlaying: true });
-        specs.push({ librarySong: activeId, startPlaying: true });
-        specs.push({ librarySongs: [activeId], startPlaying: true });
-      } else {
-        specs.push({ song: activeId, startPlaying: true });
-        specs.push({ songs: [activeId], startPlaying: true });
+
+        let lastErr = null;
+        for (let i = 0; i < specs.length; i++) {
+          try {
+            await mk.setQueue(specs[i]);
+            if (!mk.isPlaying && mk.playbackState !== 2 && mk.playbackState !== 1 && mk.playbackState !== 8) {
+              await mk.play();
+            }
+            emitTick();
+            return { ok: true, mode: 'musickit' };
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+
+        // If MusicKit full-play failed on every queue descriptor, fall back to previewUrl if available
+        if (!previewUrl) {
+          return {
+            ok: false,
+            error: lastErr ? String((lastErr && lastErr.message) || lastErr) : 'Apple Music playback failed',
+          };
+        }
       }
 
-      let lastErr = null;
-      for (let i = 0; i < specs.length; i++) {
+      // Anonymous preview fallback when user has not signed in with Apple ID yet
+      if (previewUrl) {
+        activeIsPreview = true;
+        if (mk) {
+          try { await mk.pause(); } catch {}
+        }
+        const audio = getPreviewAudio();
+        audio.src = previewUrl;
+        audio.volume = volume;
         try {
-          await mk.setQueue(specs[i]);
+          await audio.play();
+        } catch (err) {
+          return {
+            ok: false,
+            error: err ? String((err && err.message) || err) : 'Preview playback failed',
+          };
+        }
+        emitTick();
+        return { ok: true, mode: 'preview' };
+      }
+
+      // Last attempt: MusicKit unauthenticated preview
+      if (mk) {
+        activeIsPreview = false;
+        const targetId = catId || activeId;
+        try {
+          await mk.setQueue({ song: targetId, startPlaying: true });
           if (!mk.isPlaying && mk.playbackState !== 2 && mk.playbackState !== 1 && mk.playbackState !== 8) {
             await mk.play();
           }
           emitTick();
-          return { ok: true, mode: 'musickit' };
+          return { ok: true, mode: 'musickit-preview' };
         } catch (err) {
-          lastErr = err;
+          return {
+            ok: false,
+            error: err ? String((err && err.message) || err) : 'Apple Music playback failed',
+          };
         }
       }
 
-      // If MusicKit full-play failed on every queue descriptor, fall back to previewUrl if available
-      if (!previewUrl) {
-        return {
-          ok: false,
-          error: lastErr ? String((lastErr && lastErr.message) || lastErr) : 'Apple Music playback failed',
-        };
-      }
+      return { ok: false, error: 'Apple Music engine is not ready' };
+    } finally {
+      queueLoadDepth = Math.max(0, queueLoadDepth - 1);
     }
-
-    // Anonymous preview fallback when user has not signed in with Apple ID yet
-    if (previewUrl) {
-      activeIsPreview = true;
-      if (mk) {
-        try { await mk.pause(); } catch {}
-      }
-      const audio = getPreviewAudio();
-      audio.src = previewUrl;
-      audio.volume = volume;
-      await audio.play();
-      emitTick();
-      return { ok: true, mode: 'preview' };
-    }
-
-    // Last attempt: MusicKit unauthenticated preview
-    if (mk) {
-      activeIsPreview = false;
-      const targetId = catId || activeId;
-      try {
-        await mk.setQueue({ song: targetId, startPlaying: true });
-        if (!mk.isPlaying && mk.playbackState !== 2 && mk.playbackState !== 1 && mk.playbackState !== 8) {
-          await mk.play();
-        }
-        emitTick();
-        return { ok: true, mode: 'musickit-preview' };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err ? String((err && err.message) || err) : 'Apple Music playback failed',
-        };
-      }
-    }
-
-    return { ok: false, error: 'Apple Music engine is not ready' };
   }
 
   async function play() {

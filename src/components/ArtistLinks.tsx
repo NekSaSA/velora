@@ -83,6 +83,11 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = ({
                   onNavigate?.();
                   openArtist(artist.name, artist.id);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation();
+                  }
+                }}
               >
                 {artist.name}
               </button>

@@ -21,6 +21,7 @@ namespace SonoraHost
         private readonly Font _btnFont;
         private readonly Timer _cookieTimer;
         private readonly string _initialUrl;
+        private string _initialTokenValue = "";
         private bool _cookieCheckBusy;
         private bool _restored;
 
@@ -128,6 +129,27 @@ namespace SonoraHost
                     {
                         await CheckAppleSessionCookieAsync();
                     };
+                    // Baseline any pre-existing/stale media-user-token so we only auto-close on a new sign-in
+                    try
+                    {
+                        var existing = await core.CookieManager.GetCookiesAsync("https://music.apple.com");
+                        if (existing != null)
+                        {
+                            for (int i = 0; i < existing.Count; i++)
+                            {
+                                var ec = existing[i];
+                                if (ec != null &&
+                                    string.Equals(ec.Name, "media-user-token", StringComparison.OrdinalIgnoreCase) &&
+                                    !string.IsNullOrWhiteSpace(ec.Value))
+                                {
+                                    _initialTokenValue = ec.Value;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                    if (IsDisposed || _restored || _appleWebView.IsDisposed || _appleWebView.CoreWebView2 == null) return;
                     core.Navigate(_initialUrl);
                     if (!IsDisposed && !_restored)
                     {
@@ -231,7 +253,9 @@ namespace SonoraHost
                         var c = cookies[i];
                         if (c != null &&
                             string.Equals(c.Name, "media-user-token", StringComparison.OrdinalIgnoreCase) &&
-                            !string.IsNullOrWhiteSpace(c.Value))
+                            !string.IsNullOrWhiteSpace(c.Value) &&
+                            !string.Equals(c.Value, _initialTokenValue, StringComparison.Ordinal) &&
+                            (c.IsSession || c.Expires > DateTime.UtcNow))
                         {
                             try { _cookieTimer.Stop(); } catch { }
                             if (!IsDisposed && !_restored)

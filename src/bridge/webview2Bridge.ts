@@ -576,10 +576,19 @@ export function installWebView2BridgeIfNeeded(): void {
     }
   });
 
+  onEvent('apple:navigated', async () => {
+    if (!appleEngineBooted) return;
+    const prev = appleSignedIn;
+    await ensureAppleReady(false).catch(() => {});
+    if (appleSignedIn !== prev && getProvider() === 'apple') {
+      emitLocal('auth:changed', getCurrentAuthState());
+    }
+  });
+
   onEvent('apple:loginClosed', async () => {
     if (!appleEngineBooted) return;
     const prev = appleSignedIn;
-    await ensureAppleReady(false);
+    await ensureAppleReady(false).catch(() => {});
     if (appleSignedIn !== prev && getProvider() === 'apple') {
       emitLocal('auth:changed', getCurrentAuthState());
     }
@@ -642,6 +651,7 @@ export function installWebView2BridgeIfNeeded(): void {
       }
       if (st.expired && !ytmAuthExpiredEmitted) {
         ytmAuthExpiredEmitted = true;
+        void rpc('auth:clearYtmVault').catch(() => {});
         emitLocal('auth:expired', true);
       }
       if (changed && getProvider() === 'ytm') {
@@ -1017,6 +1027,21 @@ export function installWebView2BridgeIfNeeded(): void {
             librarySongs: libSongs,
           });
           registerAppleTracks(home.likedTracks);
+          if (chartsRes) {
+            const { topTracks } = parseAppleChartsToShelves(chartsRes);
+            registerAppleTracks(topTracks);
+          }
+          for (const shelf of home.shelves) {
+            for (const it of shelf.items) {
+              if (it.kind === 'track' && it.videoId) {
+                appleTrackMeta.set(it.videoId, {
+                  catalogId: it.catalogId || (!it.isLibrary && !it.videoId.startsWith('i.') ? it.videoId : undefined),
+                  isLibrary: it.isLibrary,
+                  previewUrl: it.previewUrl,
+                });
+              }
+            }
+          }
           return home;
         }
 
@@ -1497,6 +1522,27 @@ export function installWebView2BridgeIfNeeded(): void {
         const maxChunkLines = 14;
         const maxChunkChars = 1400;
         let translatedCount = 0;
+        let failedChunks = 0;
+
+        const translateSingleLine = async (text: string): Promise<string> => {
+          const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(text)}`;
+          const gj = await httpFetchJson(gUrl, 8000);
+          if (Array.isArray(gj) && Array.isArray(gj[0])) {
+            return gj[0]
+              .map((seg: any) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+              .join('')
+              .trim();
+          }
+          const cUrl = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${targetLang}&q=${encodeURIComponent(text)}`;
+          const cj = await httpFetchJson(cUrl, 8000);
+          if (Array.isArray(cj) && cj.length > 0) {
+            return cj
+              .map((seg: any) => (typeof seg === 'string' ? seg : (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : '')))
+              .join('')
+              .trim();
+          }
+          return '';
+        };
 
         try {
           let start = 0;
@@ -1504,48 +1550,63 @@ export function installWebView2BridgeIfNeeded(): void {
             const slice: string[] = [];
             let chars = 0;
             while (start + slice.length < nonEmptyTexts.length && slice.length < maxChunkLines) {
-              const nextLine = nonEmptyTexts[start + slice.length];
-              if (slice.length > 0 && chars + nextLine.length + 1 > maxChunkChars) break;
-              slice.push(nextLine);
-              chars += nextLine.length + 1;
+              const sanitized = nonEmptyTexts[start + slice.length].replace(/\r?\n/g, ' ').replace(/\|\|\|/g, '/');
+              if (slice.length > 0 && chars + sanitized.length + 5 > maxChunkChars) break;
+              slice.push(sanitized);
+              chars += sanitized.length + 5;
             }
-            const joined = slice.join('\n');
-            let trLines: string[] | null = null;
+            const joined = slice.join('\n|||\n');
+            let full = '';
 
             const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(joined)}`;
             const json = await httpFetchJson(gtxUrl, 8000);
             if (Array.isArray(json) && Array.isArray(json[0])) {
-              const full = json[0]
+              full = json[0]
                 .map((seg: any) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
                 .join('');
-              trLines = full.split('\n');
             } else {
               const c5Url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${targetLang}&q=${encodeURIComponent(joined)}`;
               const c5 = await httpFetchJson(c5Url, 8000);
               if (Array.isArray(c5) && c5.length > 0) {
-                const first = c5[0];
-                const full = typeof first === 'string'
-                  ? first
-                  : Array.isArray(first) && typeof first[0] === 'string'
-                    ? first[0]
-                    : '';
-                if (full) trLines = full.split('\n');
+                full = c5
+                  .map((seg: any) => (typeof seg === 'string' ? seg : (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : '')))
+                  .join('');
               }
             }
 
-            if (trLines) {
-              for (let i = 0; i < slice.length; i++) {
-                const targetIdx = nonEmptyIndices[start + i];
-                const tr = (trLines[i] || '').trim();
-                const val = tr.toLowerCase() === slice[i].toLowerCase() ? '' : tr;
-                out[targetIdx] = val;
-                if (val) translatedCount++;
+            if (full) {
+              const parts = full.split(/\s*\|\|\|\s*/);
+              if (parts.length === slice.length) {
+                for (let i = 0; i < slice.length; i++) {
+                  const targetIdx = nonEmptyIndices[start + i];
+                  const tr = (parts[i] || '').trim();
+                  const val = tr.toLowerCase() === slice[i].toLowerCase() ? '' : tr;
+                  out[targetIdx] = val;
+                  if (val) translatedCount++;
+                }
+              } else {
+                // Separator altered — retry per-line so alignment never shifts
+                let chunkAnyFail = false;
+                for (let i = 0; i < slice.length; i++) {
+                  const singleTr = await translateSingleLine(slice[i]);
+                  if (!singleTr) {
+                    chunkAnyFail = true;
+                    continue;
+                  }
+                  const targetIdx = nonEmptyIndices[start + i];
+                  const val = singleTr.toLowerCase() === slice[i].toLowerCase() ? '' : singleTr;
+                  out[targetIdx] = val;
+                  if (val) translatedCount++;
+                }
+                if (chunkAnyFail) failedChunks++;
               }
+            } else {
+              failedChunks++;
             }
             start += slice.length;
           }
 
-          if (translatedCount > 0) {
+          if (translatedCount > 0 && failedChunks === 0) {
             cache[key] = { savedAt: Date.now(), lines: out };
             void writeJson('lyrics-translations.json', cache);
           }

@@ -20,7 +20,7 @@ const MEDIA_TYPE_LABEL_RE =
 
 export function cleanArtistName(raw: string): string {
   const parts = raw
-    .split(/,|&|•|·|\bfeat\.?\b|\bft\.?\b|\bx\b/i)
+    .split(/,|•|·|\bfeat\.?\b|\bft\.?\b/i)
     .map((part) => part.replace(/\s*-\s*topic$/i, '').trim())
     .filter((part) => part.length > 0 && !MEDIA_TYPE_LABEL_RE.test(part));
   if (parts.length > 0) return parts[0];

@@ -32,6 +32,7 @@ namespace SonoraHost
         private readonly HashSet<string> _mappedLocalHosts = new HashSet<string>();
         private readonly HashSet<string> _approvedLocalFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _appleReady;
+        private bool _applePendingLoginClosed;
         private bool _ytmReady;
         private bool _ytmConsentRequired;
         private bool _ytmConsentAutoClosing;
@@ -801,24 +802,33 @@ namespace SonoraHost
                     return true;
 
                 case "auth:signOutApple":
-                    if (_appleView != null && _appleView.CoreWebView2 != null)
                     {
-                        try
+                        CoreWebView2 appleCookieCore = (_appleView != null && _appleView.CoreWebView2 != null)
+                            ? _appleView.CoreWebView2
+                            : (_uiView != null ? _uiView.CoreWebView2 : null);
+                        if (appleCookieCore != null)
                         {
-                            var cm = _appleView.CoreWebView2.CookieManager;
-                            string[] appleDomains = new[] { "https://music.apple.com", "https://apple.com", "https://idmsa.apple.com", "https://buy.music.apple.com" };
-                            foreach (var d in appleDomains)
+                            try
                             {
-                                try
+                                var cm = appleCookieCore.CookieManager;
+                                string[] appleDomains = new[] { "https://music.apple.com", "https://apple.com", "https://idmsa.apple.com", "https://buy.music.apple.com" };
+                                foreach (var d in appleDomains)
                                 {
-                                    var listC = await cm.GetCookiesAsync(d);
-                                    foreach (var c in listC) cm.DeleteCookie(c);
+                                    try
+                                    {
+                                        var listC = await cm.GetCookiesAsync(d);
+                                        foreach (var c in listC) cm.DeleteCookie(c);
+                                    }
+                                    catch { }
                                 }
-                                catch { }
                             }
+                            catch { }
                         }
-                        catch { }
-                        _appleView.CoreWebView2.Navigate("https://music.apple.com/" + _appleStorefront);
+                        if (_appleView != null && _appleView.CoreWebView2 != null)
+                        {
+                            _appleReady = false;
+                            _appleView.CoreWebView2.Navigate("https://music.apple.com/" + _appleStorefront);
+                        }
                     }
                     return true;
 
@@ -856,28 +866,40 @@ namespace SonoraHost
                     await EnsureYtmEngineAsync();
                     return await ImportYtmCookiesAsync(p);
 
+                case "auth:clearYtmVault":
+                    _storage.ClearProtectedCookies();
+                    return true;
+
                 case "auth:signOutYtm":
                     _storage.ClearProtectedCookies();
-                    if (_ytmView != null && _ytmView.CoreWebView2 != null)
                     {
-                        try
+                        CoreWebView2 ytmCookieCore = (_ytmView != null && _ytmView.CoreWebView2 != null)
+                            ? _ytmView.CoreWebView2
+                            : (_uiView != null ? _uiView.CoreWebView2 : null);
+                        if (ytmCookieCore != null)
                         {
-                            var cm = _ytmView.CoreWebView2.CookieManager;
-                            string[] gDomains = new[] { "https://music.youtube.com", "https://www.youtube.com", "https://youtube.com", "https://accounts.google.com", "https://google.com" };
-                            foreach (var d in gDomains)
+                            try
                             {
-                                try
+                                var cm = ytmCookieCore.CookieManager;
+                                string[] gDomains = new[] { "https://music.youtube.com", "https://www.youtube.com", "https://youtube.com", "https://accounts.google.com", "https://google.com" };
+                                foreach (var d in gDomains)
                                 {
-                                    var listC = await cm.GetCookiesAsync(d);
-                                    foreach (var c in listC) cm.DeleteCookie(c);
+                                    try
+                                    {
+                                        var listC = await cm.GetCookiesAsync(d);
+                                        foreach (var c in listC) cm.DeleteCookie(c);
+                                    }
+                                    catch { }
                                 }
-                                catch { }
                             }
+                            catch { }
                         }
-                        catch { }
-                        _ytmReady = false;
-                        _ytmConsentRequired = false;
-                        _ytmView.CoreWebView2.Navigate("https://music.youtube.com");
+                        if (_ytmView != null && _ytmView.CoreWebView2 != null)
+                        {
+                            _ytmReady = false;
+                            _ytmConsentRequired = false;
+                            _ytmView.CoreWebView2.Navigate("https://music.youtube.com");
+                        }
                     }
                     if (_ytVideoView != null && _ytVideoView.CoreWebView2 != null)
                     {
@@ -930,6 +952,9 @@ namespace SonoraHost
                 {
                     _appleReady = false;
                     _appleView.CoreWebView2.Navigate("https://music.apple.com/" + _appleStorefront);
+                }
+                if (!_appleReady)
+                {
                     int waitApple = 0;
                     while (!_appleReady && waitApple < 8000)
                     {
@@ -975,6 +1000,12 @@ namespace SonoraHost
                 core.WebMessageReceived += OnEngineWebMessage;
                 core.NavigationCompleted += async (s, e) =>
                 {
+                    if (_applePendingLoginClosed && !e.IsSuccess &&
+                        e.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted)
+                    {
+                        // Ignore aborted prior navigation triggered by our post-login Navigate()
+                        return;
+                    }
                     _appleReady = true;
                     if (!string.IsNullOrEmpty(_appleBootScript) &&
                         (core.Source ?? "").StartsWith("https://music.apple.com", StringComparison.OrdinalIgnoreCase))
@@ -982,6 +1013,11 @@ namespace SonoraHost
                         try { await core.ExecuteScriptAsync(_appleBootScript); } catch { }
                     }
                     PushUiEvent("apple:navigated", new Dictionary<string, object> { { "ok", e.IsSuccess } });
+                    if (_applePendingLoginClosed)
+                    {
+                        _applePendingLoginClosed = false;
+                        PushUiEvent("apple:loginClosed", true);
+                    }
                 };
 
                 core.Navigate("https://music.apple.com/" + _appleStorefront);
@@ -1285,12 +1321,16 @@ namespace SonoraHost
                 throw;
             }
 
-            var delayTask = Task.Delay(timeoutMs > 0 ? timeoutMs : 20000);
-            var finished = await Task.WhenAny(tcs.Task, delayTask);
-            if (finished != tcs.Task)
+            using (var delayCts = new System.Threading.CancellationTokenSource())
             {
-                lock (_evalLock) { _evalWaiters.Remove(reqId); }
-                throw new TimeoutException("Engine eval timed out after " + timeoutMs + "ms");
+                var delayTask = Task.Delay(timeoutMs > 0 ? timeoutMs : 20000, delayCts.Token);
+                var finished = await Task.WhenAny(tcs.Task, delayTask);
+                if (finished != tcs.Task)
+                {
+                    lock (_evalLock) { _evalWaiters.Remove(reqId); }
+                    throw new TimeoutException("Engine eval timed out after " + timeoutMs + "ms");
+                }
+                delayCts.Cancel();
             }
             return await tcs.Task;
         }
@@ -1317,10 +1357,22 @@ namespace SonoraHost
                 _appleLoginForm = null;
                 if (_appleView != null && _appleView.CoreWebView2 != null)
                 {
+                    _applePendingLoginClosed = true;
                     _appleReady = false;
-                    try { _appleView.CoreWebView2.Navigate("https://music.apple.com/" + _appleStorefront); } catch { }
+                    try
+                    {
+                        _appleView.CoreWebView2.Navigate("https://music.apple.com/" + _appleStorefront);
+                    }
+                    catch
+                    {
+                        _applePendingLoginClosed = false;
+                        PushUiEvent("apple:loginClosed", true);
+                    }
                 }
-                PushUiEvent("apple:loginClosed", true);
+                else
+                {
+                    PushUiEvent("apple:loginClosed", true);
+                }
             };
             _appleLoginForm.Show(this);
         }

@@ -51,6 +51,7 @@ import type {
 } from '../../electron/services/types';
 import { formatTime } from '../utils/format';
 import { romanizeLine } from '../providers/romanize';
+import { buildSubsonicUrl } from '../providers/subsonicClient';
 import {
   deleteLocalTrack,
   fetchItunesAlbumDetail,
@@ -166,17 +167,32 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
 
+function deterministicPalette(seed: string): Palette {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
+  }
+  const h = Math.abs(hash) % 360;
+  return {
+    accent: hslToHex(h, 0.72, 0.56),
+    bg: hslToHex(h, 0.28, 0.09),
+    surface: hslToHex(h, 0.24, 0.14),
+  };
+}
+
 async function extractMobilePalette(
   url: string | undefined,
   mode: RunMode,
-  apiBase: string
+  apiBase: string,
+  seed = ''
 ): Promise<Palette> {
+  // Apple artwork CDN does not send CORS headers; derive a clean solid palette in standalone mode
+  if (mode !== 'bridge') {
+    return seed || url ? deterministicPalette(seed || url || '') : DEFAULT_PALETTE;
+  }
   if (!url || url.startsWith('blob:')) return DEFAULT_PALETTE;
   try {
-    const src =
-      mode === 'bridge' && url.startsWith('http')
-        ? `${apiBase}/api/art?url=${encodeURIComponent(url)}`
-        : url;
+    const src = url.startsWith('http') ? `${apiBase}/api/art?url=${encodeURIComponent(url)}` : url;
     const img = await new Promise<HTMLImageElement | null>((resolve) => {
       const i = new Image();
       i.crossOrigin = 'anonymous';
@@ -463,44 +479,46 @@ export const MobileApp: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load radio stations when Radio tab is opened
-  useEffect(() => {
-    if (tab !== 'radio' || radioStations.length > 0 || radioQuery.trim()) return;
-    setRadioLoading(true);
-    void fetchTopRadioStations(40)
-      .then(setRadioStations)
-      .finally(() => setRadioLoading(false));
-  }, [tab, radioStations.length, radioQuery]);
-
-  // Radio search debounce
+  // Load radio stations once on Radio tab open; debounce searches and restore top stations only when cleared
+  const radioLoadedOnceRef = useRef(false);
   useEffect(() => {
     if (tab !== 'radio') return;
     const q = radioQuery.trim();
-    if (!q) return;
+    if (!q && radioLoadedOnceRef.current && radioStations.length > 0) return;
     const timer = window.setTimeout(() => {
       setRadioLoading(true);
-      void searchRadioStations(q, 30)
-        .then(setRadioStations)
+      const req = q ? searchRadioStations(q, 30) : fetchTopRadioStations(40);
+      void req
+        .then((list) => {
+          setRadioStations(list);
+          if (!q) radioLoadedOnceRef.current = true;
+        })
         .finally(() => setRadioLoading(false));
-    }, 360);
+    }, q ? 360 : 0);
     return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [radioQuery, tab]);
+
+  // Dedicated debounced Navidrome search so typing never unmounts the input / closes iOS keyboard
+  useEffect(() => {
+    if (sub.kind !== 'navidrome') return;
+    const timer = window.setTimeout(() => {
+      setNavLoading(true);
+      void fetchNavidromeTracks(persisted.navidrome, navQuery)
+        .then(setNavTracks)
+        .finally(() => setNavLoading(false));
+    }, navQuery.trim() ? 300 : 0);
+    return () => window.clearTimeout(timer);
+  }, [sub.kind, persisted.navidrome, navQuery]);
 
   // Subview data loader
   useEffect(() => {
-    if (sub.kind === 'root' || sub.kind === 'settings' || sub.kind === 'localPlaylist') return;
+    if (sub.kind === 'root' || sub.kind === 'settings' || sub.kind === 'localPlaylist' || sub.kind === 'navidrome') return;
     setSubLoading(true);
     const done = () => setSubLoading(false);
 
     if (sub.kind === 'local') {
       void listLocalTracks().then(setLocalTracks).finally(done);
-      return;
-    }
-    if (sub.kind === 'navidrome') {
-      setNavStatus('');
-      void fetchNavidromeTracks(persisted.navidrome, navQuery)
-        .then(setNavTracks)
-        .finally(done);
       return;
     }
     if (mode === 'bridge') {
@@ -537,7 +555,7 @@ export const MobileApp: React.FC = () => {
     } else {
       done();
     }
-  }, [sub, mode, storefront, bridgeGet, persisted.navidrome, navQuery]);
+  }, [sub, mode, storefront, bridgeGet]);
 
   // Search debounce
   useEffect(() => {
@@ -574,7 +592,12 @@ export const MobileApp: React.FC = () => {
       return;
     }
     let cancelled = false;
-    void extractMobilePalette(currentTrack.thumbnail, mode, apiBase).then((p) => {
+    void extractMobilePalette(
+      currentTrack.thumbnail,
+      mode,
+      apiBase,
+      `${currentTrack.title}|${currentTrack.artists[0]?.name || ''}`
+    ).then((p) => {
       if (!cancelled) setPalette(p);
     });
 
@@ -644,9 +667,10 @@ export const MobileApp: React.FC = () => {
   // Resolve YouTube embed ID when switching to Video mode
   useEffect(() => {
     if (!sheetOpen || sheetMode !== 'video' || !currentTrack) return;
+    // Always pause <audio> BEFORE checking cached videoIdForEmbed so audio and iframe never overlap
+    audioRef.current?.pause();
     if (videoIdForEmbed) return;
     let cancelled = false;
-    audioRef.current?.pause();
     setVideoLoading(true);
     void findYouTubeVideoId(currentTrack, 4000)
       .then((id) => {
@@ -679,6 +703,13 @@ export const MobileApp: React.FC = () => {
       const audio = audioRef.current;
       if (!audio) return;
       const reqId = ++playReqRef.current;
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        // ignore
+      }
       setStreamError('');
       setVideoIdForEmbed(null);
       setCurrentTime(0);
@@ -701,15 +732,35 @@ export const MobileApp: React.FC = () => {
         setStreamKind('radio');
         audio.src = track.streamUrl;
         void audio.play().catch(() => {
+          if (reqId !== playReqRef.current) return;
           setStreamError(ru ? 'Поток радио недоступен' : 'Radio stream unavailable');
         });
         return;
       }
-      if (track.source === 'navidrome' && track.streamUrl) {
+      if (track.source === 'navidrome') {
+        let streamSrc = track.streamUrl || '';
+        if (!streamSrc && persisted.navidrome?.url && persisted.navidrome?.username && persisted.navidrome?.password) {
+          try {
+            const rawId = track.videoId.startsWith('nav:') ? track.videoId.slice(4) : track.videoId;
+            streamSrc = buildSubsonicUrl(persisted.navidrome, 'stream.view', { id: rawId });
+          } catch {
+            streamSrc = '';
+          }
+        }
         setStreamResolving(false);
+        if (!streamSrc) {
+          setStreamKind('none');
+          setStreamError(
+            ru
+              ? 'Введите пароль Navidrome в настройках, чтобы слушать этот трек'
+              : 'Enter your Navidrome password in Settings to play this track'
+          );
+          return;
+        }
         setStreamKind('navidrome');
-        audio.src = track.streamUrl;
+        audio.src = streamSrc;
         void audio.play().catch(() => {
+          if (reqId !== playReqRef.current) return;
           setStreamError(ru ? 'Не удалось открыть поток Navidrome' : 'Navidrome stream failed');
         });
         return;
@@ -731,11 +782,13 @@ export const MobileApp: React.FC = () => {
       audio.src = resolved.url;
       audio.currentTime = 0;
       void audio.play().catch(() => {
+        if (reqId !== playReqRef.current) return;
         // Fallback once to preview if full proxy URL rejected by WebKit
         if (resolved.source === 'full' && track.previewUrl) {
           setStreamKind('preview');
           audio.src = track.previewUrl;
           void audio.play().catch(() => {
+            if (reqId !== playReqRef.current) return;
             setStreamError(ru ? 'Нажмите Play для запуска' : 'Tap Play to start');
           });
         } else {
@@ -743,7 +796,7 @@ export const MobileApp: React.FC = () => {
         }
       });
     },
-    [mode, apiBase, recordHistory, ru]
+    [mode, apiBase, recordHistory, ru, persisted.navidrome]
   );
 
   const fetchRadioMore = useCallback(
@@ -764,9 +817,9 @@ export const MobileApp: React.FC = () => {
   );
 
   const playTrack = useCallback(
-    (track: Track, list?: Track[], idx?: number) => {
+    (track: Track, list?: Track[], idx?: number, forceShuffle = false) => {
       if (list && list.length > 0) {
-        if (shuffle) {
+        if (shuffle || forceShuffle) {
           const rest = list
             .filter((t) => t.videoId !== track.videoId)
             .sort(() => Math.random() - 0.5);
@@ -796,9 +849,12 @@ export const MobileApp: React.FC = () => {
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
+    if (sheetOpen && sheetMode === 'video') {
+      setSheetMode('art');
+    }
     if (audio.paused) void audio.play().catch(() => {});
     else audio.pause();
-  }, [currentTrack]);
+  }, [currentTrack, sheetOpen, sheetMode]);
 
   const handleNext = useCallback(
     (fromEnd = false) => {
@@ -883,7 +939,8 @@ export const MobileApp: React.FC = () => {
     const clean = name.trim();
     if (!canOpenArtist(clean)) return;
     setSheetOpen(false);
-    setSub({ kind: 'artist', id: id || `lookup:${encodeURIComponent(clean)}` });
+    const cleanId = (id || '').trim();
+    setSub({ kind: 'artist', id: cleanId && !cleanId.startsWith('nav:') ? cleanId : `lookup:${clean}` });
   }, []);
 
   // Wire iOS Lock Screen & Dynamic Island controls
@@ -1082,6 +1139,14 @@ export const MobileApp: React.FC = () => {
       setNavStatus(ru ? 'Настройки очищены' : 'Settings cleared');
       return;
     }
+    if (typeof window !== 'undefined' && window.location.protocol === 'https:' && /^http:\/\//i.test(cfg.url)) {
+      setNavStatus(
+        ru
+          ? 'HTTPS-страница блокирует http:// — укажите https:// адрес Navidrome'
+          : 'HTTPS page blocks http:// — use an https:// Navidrome URL'
+      );
+      return;
+    }
     setNavStatus(ru ? 'Проверка…' : 'Testing…');
     const ok = await testNavidromeConnection(cfg);
     setNavStatus(
@@ -1103,7 +1168,10 @@ export const MobileApp: React.FC = () => {
     );
   };
 
-  const renderTrackList = (tracks: Track[], options?: { removableLocal?: boolean; removeFromPlaylistId?: string }) => (
+  const renderTrackList = (
+    tracks: Track[],
+    options?: { removableLocal?: boolean; removeFromPlaylistId?: string; onSelectTrack?: (track: Track, index: number) => void }
+  ) => (
     <div className="ios-track-list">
       {tracks.map((t, i) => {
         const isCurrent = currentTrack?.videoId === t.videoId;
@@ -1112,7 +1180,11 @@ export const MobileApp: React.FC = () => {
           <div
             key={`${t.videoId}-${i}`}
             className={`ios-track-row ${isCurrent ? 'active' : ''}`}
-            onClick={() => (isCurrent ? togglePlay() : playTrack(t, tracks, i))}
+            onClick={() => {
+              if (options?.onSelectTrack) options.onSelectTrack(t, i);
+              else if (isCurrent) togglePlay();
+              else playTrack(t, tracks, i);
+            }}
           >
             <div className="ios-track-art-wrap">
               <ArtworkImg
@@ -1299,7 +1371,7 @@ export const MobileApp: React.FC = () => {
                       onClick={() => {
                         setShuffle(true);
                         const i = Math.floor(Math.random() * likedTracks.length);
-                        playTrack(likedTracks[i], likedTracks, i);
+                        playTrack(likedTracks[i], likedTracks, i, true);
                       }}
                     >
                       <Shuffle size={16} /> {ru ? 'Перемешать' : 'Shuffle'}
@@ -1482,7 +1554,7 @@ export const MobileApp: React.FC = () => {
                       onClick={() => {
                         setShuffle(true);
                         const i = Math.floor(Math.random() * currentLocalPlaylist.tracks.length);
-                        playTrack(currentLocalPlaylist.tracks[i], currentLocalPlaylist.tracks, i);
+                        playTrack(currentLocalPlaylist.tracks[i], currentLocalPlaylist.tracks, i, true);
                       }}
                     >
                       <Shuffle size={16} /> {ru ? 'Перемешать' : 'Shuffle'}
@@ -1707,7 +1779,7 @@ export const MobileApp: React.FC = () => {
                       setShuffle(true);
                       if (albumDetail.tracks.length) {
                         const i = Math.floor(Math.random() * albumDetail.tracks.length);
-                        playTrack(albumDetail.tracks[i], albumDetail.tracks, i);
+                        playTrack(albumDetail.tracks[i], albumDetail.tracks, i, true);
                       }
                     }}
                   >
@@ -1743,7 +1815,7 @@ export const MobileApp: React.FC = () => {
                       setShuffle(true);
                       if (playlistDetail.tracks.length) {
                         const i = Math.floor(Math.random() * playlistDetail.tracks.length);
-                        playTrack(playlistDetail.tracks[i], playlistDetail.tracks, i);
+                        playTrack(playlistDetail.tracks[i], playlistDetail.tracks, i, true);
                       }
                     }}
                   >
@@ -1852,7 +1924,7 @@ export const MobileApp: React.FC = () => {
                         onClick={() => {
                           setShuffle(true);
                           const i = Math.floor(Math.random() * homeTracks.length);
-                          playTrack(homeTracks[i], homeTracks, i);
+                          playTrack(homeTracks[i], homeTracks, i, true);
                         }}
                       >
                         <Shuffle size={16} /> {ru ? 'Перемешать' : 'Shuffle'}
@@ -2315,7 +2387,13 @@ export const MobileApp: React.FC = () => {
                     <InfinityIcon size={16} /> {ru ? 'Авто' : 'Auto'}
                   </button>
                 </div>
-                {renderTrackList(queue.slice(currentIndex + 1))}
+                {renderTrackList(queue.slice(currentIndex + 1), {
+                  onSelectTrack: (t, i) => {
+                    const targetIdx = currentIndex + 1 + i;
+                    setCurrentIndex(targetIdx);
+                    void startAudio(t);
+                  },
+                })}
               </div>
             )}
 
@@ -2422,7 +2500,10 @@ export const MobileApp: React.FC = () => {
                   <button
                     type="button"
                     className={`ios-mode-btn ${sheetMode === 'video' ? 'active' : ''}`}
-                    onClick={() => setSheetMode('video')}
+                    onClick={() => {
+                      audioRef.current?.pause();
+                      setSheetMode('video');
+                    }}
                     aria-label={ru ? 'Видео' : 'Video'}
                   >
                     <Tv size={20} />

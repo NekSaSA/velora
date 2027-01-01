@@ -159,8 +159,8 @@ test('romanizeLine resets prolonged vowel across whitespace and maps ゔ', () =>
   assert.equal(rom.romanizeLine('ゔぁ'), 'vua');
 });
 
-test('v3.1.3 bridge guards and APP_VERSION match release', () => {
-  assert.equal(upd.APP_VERSION, '3.1.3');
+test('v3.1.4 bridge guards and APP_VERSION match release', () => {
+  assert.equal(upd.APP_VERSION, '3.1.4');
   const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
   assert.ok(bridgeSrc.includes("'navidrome:fetch'"));
   assert.ok(bridgeSrc.includes("'auth:openYtmLogin'"));
@@ -448,9 +448,11 @@ test('cleanArtistName and ytmParser skip YTM media-type labels like Композ
 test('lyrics translation cache guards and karaoke lyricsVideoId check exist', () => {
   const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
   const stageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FullscreenKaraokeStage.tsx'), 'utf8');
-  assert.ok(bridgeSrc.includes('if (translatedCount > 0)'));
+  assert.ok(bridgeSrc.includes('if (translatedCount > 0 && failedChunks === 0)'));
   assert.ok(bridgeSrc.includes('clients5.google.com/translate_a/t?client=dict-chrome-ex'));
+  assert.ok(bridgeSrc.includes("'\\n|||\\n'"));
   assert.ok(stageSrc.includes('lyricsVideoId !== currentTrack.videoId'));
+  assert.ok(stageSrc.includes('setTranslating(false)'));
 });
 
 test('Apple ID login dialog uses dedicated shared-env WebView2 and allows OAuth popups', () => {
@@ -473,4 +475,51 @@ test('Apple Music v3 playback ladder passes catalogId and Uninstall.exe detects 
   assert.ok(appleSrc.indexOf('song: catId, startPlaying: true') < appleSrc.indexOf('librarySong: activeId, startPlaying: true'));
   assert.ok(bridgeSrc.includes('const catalogId = meta?.catalogId || \'\';'));
   assert.ok(installerSrc.includes('exeName.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0'));
+});
+
+test('v3.1.4 audit regression checks across C#, Desktop, iOS PWA, SW, and CI', () => {
+  const lyricsCore = loadTs('src/providers/lyricsCore.ts');
+  assert.equal(lyricsCore.cleanArtistName('Simon & Garfunkel'), 'Simon & Garfunkel');
+  assert.equal(lyricsCore.cleanArtistName('Lil Nas X'), 'Lil Nas X');
+  assert.equal(lyricsCore.cleanArtistName('Композиция, Simon & Garfunkel feat. Guest'), 'Simon & Garfunkel');
+
+  const appleLogin = fs.readFileSync(path.resolve(process.cwd(), 'webview2-host/AppleLoginForm.cs'), 'utf8');
+  assert.ok(appleLogin.includes('_initialTokenValue'));
+  assert.ok(appleLogin.includes('!string.Equals(c.Value, _initialTokenValue, StringComparison.Ordinal)'));
+
+  const mainForm = fs.readFileSync(path.resolve(process.cwd(), 'webview2-host/MainForm.cs'), 'utf8');
+  assert.ok(mainForm.includes('_applePendingLoginClosed'));
+  assert.ok(mainForm.includes('case "auth:clearYtmVault":'));
+  assert.ok(mainForm.includes('CancellationTokenSource()'));
+
+  const storage = fs.readFileSync(path.resolve(process.cwd(), 'webview2-host/StorageManager.cs'), 'utf8');
+  assert.ok(storage.indexOf('if (isLiteralIp && IsLinkLocalOrUnspecifiedIp(parsedIp)) return false;') < storage.indexOf('if (!string.IsNullOrWhiteSpace(allowedPrivateOrigin))'));
+  assert.ok(storage.includes('.EndsWith("/rest/getCoverArt.view"'));
+
+  const installer = fs.readFileSync(path.resolve(process.cwd(), 'webview2-installer/InstallerForm.cs'), 'utf8');
+  assert.ok(installer.includes('Wait-Process -Id '));
+  assert.ok(installer.indexOf('MessageBox.Show("Velora удалена."') < installer.indexOf('Wait-Process -Id '));
+
+  const appleEngine = fs.readFileSync(path.resolve(process.cwd(), 'src/providers/appleEngineScript.ts'), 'utf8');
+  assert.ok(appleEngine.includes('let queueLoadDepth = 0;'));
+  assert.ok(appleEngine.includes('if (queueLoadDepth > 0) return;'));
+
+  const mobileApp = fs.readFileSync(path.resolve(process.cwd(), 'src/mobile/MobileApp.tsx'), 'utf8');
+  assert.ok(mobileApp.indexOf('audioRef.current?.pause();') < mobileApp.indexOf('if (videoIdForEmbed) return;'));
+  assert.ok(mobileApp.includes('forceShuffle = false'));
+  assert.ok(mobileApp.includes('!cleanId.startsWith(\'nav:\')'));
+
+  const appCtx = fs.readFileSync(path.resolve(process.cwd(), 'src/context/AppContext.tsx'), 'utf8');
+  assert.ok(appCtx.includes("!cleanId.startsWith('nav:')"));
+
+  const standaloneSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/mobile/standaloneProvider.ts'), 'utf8');
+  assert.ok(standaloneSrc.includes('MAX_BLOB_URLS'));
+  assert.ok(standaloneSrc.includes('NAV_PASS_SESSION_KEY'));
+
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+  assert.equal(pkg.build.nsis.shortcutName, 'Velora');
+
+  const releaseYml = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/release.yml'), 'utf8');
+  assert.ok(releaseYml.includes('contents: read'));
+  assert.ok(releaseYml.includes('Velora-Setup-*.exe'));
 });

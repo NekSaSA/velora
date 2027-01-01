@@ -14,7 +14,7 @@ namespace VeloraInstaller
     internal static class Program
     {
         private const string AppName = "Velora";
-        private const string AppVersion = "3.1.3";
+        private const string AppVersion = "3.1.4";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Velora";
 
         [STAThread]
@@ -306,6 +306,32 @@ namespace VeloraInstaller
 
             try
             {
+                if (!string.IsNullOrEmpty(installDir) && Directory.Exists(installDir) && IsSafeInstallDir(installDir))
+                {
+                    string safeDir = Path.GetFullPath(installDir);
+                    string targetPrefix = safeDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    foreach (var p in Process.GetProcessesByName("Velora"))
+                    {
+                        using (p)
+                        {
+                            try
+                            {
+                                if (p.MainModule != null &&
+                                    p.MainModule.FileName.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    p.Kill();
+                                    p.WaitForExit(2000);
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
                 string desktopLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Velora.lnk");
                 if (File.Exists(desktopLnk)) File.Delete(desktopLnk);
                 string startLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Velora.lnk");
@@ -314,27 +340,28 @@ namespace VeloraInstaller
             }
             catch { }
 
+            if (!silent)
+            {
+                MessageBox.Show("Velora удалена.", "Удаление завершено", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+
             try
             {
                 if (!string.IsNullOrEmpty(installDir) && Directory.Exists(installDir) && IsSafeInstallDir(installDir))
                 {
                     string safeDir = Path.GetFullPath(installDir);
                     string escapedPs = safeDir.Replace("'", "''");
+                    int myPid = Process.GetCurrentProcess().Id;
                     Process.Start(new ProcessStartInfo
                     {
                         FileName = "powershell.exe",
-                        Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Start-Sleep -Seconds 2; Remove-Item -LiteralPath '" + escapedPs + "' -Recurse -Force -ErrorAction SilentlyContinue\"",
+                        Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Wait-Process -Id " + myPid + " -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; Remove-Item -LiteralPath '" + escapedPs + "' -Recurse -Force -ErrorAction SilentlyContinue\"",
                         CreateNoWindow = true,
                         UseShellExecute = false,
                     });
                 }
             }
             catch { }
-
-            if (!silent)
-            {
-                MessageBox.Show("Velora удалена.", "Удаление завершено", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
             return 0;
         }
 
@@ -382,7 +409,7 @@ namespace VeloraInstaller
 
         public InstallerForm(string initialDir)
         {
-            Text = "Install Velora 3.1.3";
+            Text = "Install Velora 3.1.4";
             Size = new Size(520, 390);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -393,7 +420,7 @@ namespace VeloraInstaller
 
             var title = new Label
             {
-                Text = "Velora 3.1.3",
+                Text = "Velora 3.1.4",
                 Location = new Point(28, 22),
                 Size = new Size(440, 32),
                 Font = new Font("Segoe UI", 18f, FontStyle.Bold),

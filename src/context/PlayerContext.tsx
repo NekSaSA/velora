@@ -262,10 +262,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeStreamModeRef.current = false;
         localEngineRef.current?.stop();
         if (window.sonora) {
-          await window.sonora.player.load(track.videoId, {
-            quality: settingsRef.current.audioQuality,
-            crossfadeSec: settingsRef.current.crossfadeSec,
-          });
+          const ok = await window.sonora.player
+            .load(track.videoId, {
+              quality: settingsRef.current.audioQuality,
+              crossfadeSec: settingsRef.current.crossfadeSec,
+            })
+            .catch(() => false);
+          if (!ok && myGen === loadGenRef.current) {
+            setPlaying(false);
+            setBuffering(false);
+            showToast('Не удалось воспроизвести трек — проверьте вход в аккаунт или подключение');
+          }
         }
       }
     },

@@ -205,6 +205,9 @@ export function normalizeAppleCard(item: AppleResource, artSize = 600): MediaCar
       videoId: song.videoId,
       artists: song.artists,
       artistId: song.artists[0]?.id,
+      catalogId: song.catalogId,
+      isLibrary: song.isLibrary,
+      previewUrl: song.previewUrl,
       durationSec: song.durationSec,
       durationText: song.durationText,
     };

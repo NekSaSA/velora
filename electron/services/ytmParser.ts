@@ -261,7 +261,7 @@ export function parseMediaCardFromTwoRow(item: any): MediaCardItem | null {
     for (const r of subRuns) {
       const t = (r.text ?? '').trim();
       if (!t || t === '•' || t === '·' || t === ',') continue;
-      if (/^(Песня|Song|Видео|Video)$/i.test(t) || /просмотр|views|plays/i.test(t)) continue;
+      if (/^(Песня|Song|Видео|Video)$/i.test(t) || MEDIA_TYPE_LABEL_RE.test(t) || /просмотр|views|plays/i.test(t)) continue;
       const pt = getPageType(r.navigationEndpoint);
       if (pt === 'MUSIC_PAGE_TYPE_ARTIST') {
         artists.push({ name: t, id: getBrowseId(r.navigationEndpoint) });
@@ -645,7 +645,7 @@ export function parseAlbumDetail(json: any, browseId: string): AlbumDetail {
       }
     } else if (
       artists.length === 0 &&
-      !/^(Альбом|Album|EP|Сингл|Single|Песня)$/i.test(t)
+      !MEDIA_TYPE_LABEL_RE.test(t)
     ) {
       artists.push({ name: t });
     }

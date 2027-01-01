@@ -198,7 +198,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (name: string, id?: string) => {
       const cleanId = (id || '').trim();
       const cleanName = (name || '').trim();
-      if (cleanId) {
+      if (cleanId && !cleanId.startsWith('nav:')) {
         navigate({ page: 'artist', browseId: cleanId });
         return;
       }

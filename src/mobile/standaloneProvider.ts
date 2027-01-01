@@ -123,6 +123,7 @@ const RADIO_MIRRORS = [
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const catalogCache = new Map<string, { at: number; value: unknown }>();
 const resolvedStreamCache = new Map<string, ResolvedStream>();
+const MAX_BLOB_URLS = 4;
 const blobUrlCache = new Map<string, string>();
 
 // ---------------------------------------------------------------------------
@@ -976,7 +977,12 @@ export async function deleteLocalTrack(videoId: string): Promise<void> {
 
 export async function getLocalTrackBlobUrl(videoId: string): Promise<string | null> {
   const cached = blobUrlCache.get(videoId);
-  if (cached) return cached;
+  if (cached) {
+    // Refresh LRU position
+    blobUrlCache.delete(videoId);
+    blobUrlCache.set(videoId, cached);
+    return cached;
+  }
   try {
     const db = await openTracksDb();
     const rec = await new Promise<StoredLocalRecord | undefined>((resolve, reject) => {
@@ -987,6 +993,13 @@ export async function getLocalTrackBlobUrl(videoId: string): Promise<string | nu
     });
     db.close();
     if (!rec?.blob) return null;
+    while (blobUrlCache.size >= MAX_BLOB_URLS) {
+      const oldestKey = blobUrlCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestUrl = blobUrlCache.get(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      blobUrlCache.delete(oldestKey);
+    }
     const url = URL.createObjectURL(rec.blob);
     blobUrlCache.set(videoId, url);
     return url;
@@ -1095,6 +1108,18 @@ export async function fetchStandaloneLyrics(track: Track): Promise<LyricsResult>
 // Persistent iPhone Library (localStorage)
 // ---------------------------------------------------------------------------
 
+const NAV_PASS_SESSION_KEY = 'velora_ios_nav_pass';
+
+function sanitizePersistedTrack(t: Track): Track {
+  if (t.source !== 'navidrome') return t;
+  const stripToken = (u?: string) => (u && /[?&](?:t|s|p)=/i.test(u) ? undefined : u);
+  return {
+    ...t,
+    streamUrl: stripToken(t.streamUrl),
+    thumbnail: stripToken(t.thumbnail) || '',
+  };
+}
+
 export function loadMobileState(): StandalonePersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -1103,6 +1128,12 @@ export function loadMobileState(): StandalonePersistedState {
     const validSf = STOREFRONTS.some((s) => s.code === parsed.storefront)
       ? (parsed.storefront as StandaloneStorefront)
       : 'de';
+    let sessionPass = '';
+    try {
+      sessionPass = sessionStorage.getItem(NAV_PASS_SESSION_KEY) || '';
+    } catch {
+      sessionPass = '';
+    }
     return {
       likedTracks: Array.isArray(parsed.likedTracks) ? parsed.likedTracks : [],
       historyTracks: Array.isArray(parsed.historyTracks) ? parsed.historyTracks.slice(0, 120) : [],
@@ -1113,7 +1144,7 @@ export function loadMobileState(): StandalonePersistedState {
       navidrome: {
         url: typeof parsed.navidrome?.url === 'string' ? parsed.navidrome.url : '',
         username: typeof parsed.navidrome?.username === 'string' ? parsed.navidrome.username : '',
-        password: typeof parsed.navidrome?.password === 'string' ? parsed.navidrome.password : '',
+        password: sessionPass,
       },
       bridgeUrl: typeof parsed.bridgeUrl === 'string' ? parsed.bridgeUrl : '',
     };
@@ -1124,9 +1155,28 @@ export function loadMobileState(): StandalonePersistedState {
 
 export function saveMobileState(state: StandalonePersistedState): void {
   try {
+    try {
+      if (state.navidrome?.password) {
+        sessionStorage.setItem(NAV_PASS_SESSION_KEY, state.navidrome.password);
+      } else {
+        sessionStorage.removeItem(NAV_PASS_SESSION_KEY);
+      }
+    } catch {
+      // ignore sessionStorage restrictions
+    }
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       ...state,
-      historyTracks: state.historyTracks.slice(0, 120),
+      likedTracks: state.likedTracks.map(sanitizePersistedTrack),
+      historyTracks: state.historyTracks.slice(0, 120).map(sanitizePersistedTrack),
+      customPlaylists: state.customPlaylists.map((pl) => ({
+        ...pl,
+        tracks: pl.tracks.map(sanitizePersistedTrack),
+      })),
+      navidrome: {
+        url: state.navidrome?.url || '',
+        username: state.navidrome?.username || '',
+        password: '',
+      },
     }));
   } catch {
     // Ignore storage quota / private mode errors

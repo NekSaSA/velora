@@ -272,6 +272,7 @@ export const NavidromeView: React.FC = () => {
               className="card"
               onClick={() => void openAlbum(alb)}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   void openAlbum(alb);
@@ -351,6 +352,7 @@ export const NavidromeView: React.FC = () => {
                   className={`local-track-row ${isCur ? 'active' : ''}`}
                   onClick={() => void playTrack(tr, songs, idx)}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       void playTrack(tr, songs, idx);

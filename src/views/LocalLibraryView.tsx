@@ -215,6 +215,7 @@ export const LocalLibraryView: React.FC = () => {
                     className={`local-track-row ${isCur ? 'active' : ''}`}
                     onClick={() => void playTrack(tr, filtered, idx)}
                     onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         void playTrack(tr, filtered, idx);

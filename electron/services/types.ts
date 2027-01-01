@@ -141,6 +141,9 @@ export interface MediaCardItem {
   playlistId?: string;
   artists?: ArtistRef[];
   artistId?: string;
+  catalogId?: string;
+  isLibrary?: boolean;
+  previewUrl?: string;
   durationSec?: number;
   durationText?: string;
 }

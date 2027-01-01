@@ -141,6 +141,12 @@ namespace SonoraHost
             if (uri == null || (uri.Scheme != "https" && uri.Scheme != "http")) return false;
             string host = uri.Host;
             if (string.IsNullOrWhiteSpace(host)) return false;
+
+            // Always block link-local / cloud metadata / unspecified IPs even for allowedPrivateOrigin
+            IPAddress parsedIp;
+            bool isLiteralIp = IPAddress.TryParse(host, out parsedIp);
+            if (isLiteralIp && IsLinkLocalOrUnspecifiedIp(parsedIp)) return false;
+
             if (!string.IsNullOrWhiteSpace(allowedPrivateOrigin))
             {
                 Uri allowUri;
@@ -149,12 +155,25 @@ namespace SonoraHost
                     string.Equals(uri.Host, allowUri.Host, StringComparison.OrdinalIgnoreCase) &&
                     uri.Port == allowUri.Port)
                 {
-                    return true;
+                    if (isLiteralIp) return true;
+                    try
+                    {
+                        IPAddress[] allowedAddrs = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
+                        if (allowedAddrs == null || allowedAddrs.Length == 0) return false;
+                        for (int i = 0; i < allowedAddrs.Length; i++)
+                        {
+                            if (IsLinkLocalOrUnspecifiedIp(allowedAddrs[i])) return false;
+                        }
+                        return true;
+                    }
+                    catch
+                    {
+                        return false;
+                    }
                 }
             }
             if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return false;
-            IPAddress parsedIp;
-            if (IPAddress.TryParse(host, out parsedIp))
+            if (isLiteralIp)
             {
                 return !IsPrivateOrRestrictedIp(parsedIp);
             }
@@ -397,9 +416,10 @@ namespace SonoraHost
                 throw new ArgumentException("Unsupported URL scheme");
             }
             int clampedMs = timeoutMs > 0 ? Math.Min(timeoutMs, 25000) : 8000;
+            // Navidrome uses dedicated SubsonicFetchAsync; keep HttpFetchAsync strictly public-only unless explicitly overridden.
             string allowedOrigin = !string.IsNullOrWhiteSpace(allowedOriginOverride)
                 ? allowedOriginOverride
-                : ReadConfiguredNavidromeOrigin();
+                : null;
 
             using (var cts = new CancellationTokenSource(clampedMs))
             using (var resp = await SendSafeGetAsync(uri, allowedOrigin, cts.Token).ConfigureAwait(false))
@@ -425,8 +445,12 @@ namespace SonoraHost
             }
             try
             {
+                string allowedCoverOrigin =
+                    (uri.AbsolutePath ?? "").EndsWith("/rest/getCoverArt.view", StringComparison.OrdinalIgnoreCase)
+                        ? ReadConfiguredNavidromeOrigin()
+                        : null;
                 using (var cts = new CancellationTokenSource(10000))
-                using (var resp = await SendSafeGetAsync(uri, ReadConfiguredNavidromeOrigin(), cts.Token).ConfigureAwait(false))
+                using (var resp = await SendSafeGetAsync(uri, allowedCoverOrigin, cts.Token).ConfigureAwait(false))
                 {
                     if (!resp.IsSuccessStatusCode) return null;
                     string ct = resp.Content.Headers.ContentType != null

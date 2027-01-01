@@ -206,6 +206,7 @@ export const FullscreenKaraokeStage: React.FC = () => {
     setQuoteMode(false);
     setSelectedQuoteIdx([]);
     setTranslations([]);
+    setTranslating(false);
   }, [currentTrack?.videoId]);
 
   useEffect(() => {

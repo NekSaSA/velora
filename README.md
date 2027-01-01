@@ -4,7 +4,7 @@ A 0.5 MB All-in-One Windows Media Hub built on native Microsoft Edge WebView2 an
 
 Stream Apple Music, YouTube Music, Spotify, Deezer, self-hosted Navidrome, local FLAC/MP3 libraries, global internet radio, and ad-clutter-free YouTube with dual/AI subtitles, SponsorBlock, podcast DSP, and Picture-in-Picture — without bundling Chromium.
 
-**[Download Velora 3.1.3 for Windows x64](https://github.com/NekSaSA/velora/releases/latest)**
+**[Download Velora 3.1.4 for Windows x64](https://github.com/NekSaSA/velora/releases/latest)**
 
 ## Highlights
 
@@ -59,8 +59,8 @@ Standalone mode includes the Apple iTunes catalog, clickable artist pages, globa
 
 Download either artifact from the [latest release](https://github.com/NekSaSA/velora/releases/latest):
 
-- `Velora-Setup-3.1.3.exe` (0.60 MB) — standalone Windows installer with optional desktop shortcut and silent mode.
-- `Velora-3.1.3-Portable.zip` (0.57 MB) — unzip and launch `Velora.exe` anywhere.
+- `Velora-Setup-3.1.4.exe` (0.60 MB) — standalone Windows installer with optional desktop shortcut and silent mode.
+- `Velora-3.1.4-Portable.zip` (0.57 MB) — unzip and launch `Velora.exe` anywhere.
 
 Verify downloads against `SHA256SUMS.txt` attached to every release.
 
