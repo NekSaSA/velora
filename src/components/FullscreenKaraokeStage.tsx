@@ -60,6 +60,7 @@ export const FullscreenKaraokeStage: React.FC = () => {
     duration,
     palette,
     lyrics,
+    lyricsVideoId,
     lyricsLoading,
     stageOpen,
     setStageOpen,
@@ -212,6 +213,8 @@ export const FullscreenKaraokeStage: React.FC = () => {
       !stageOpen ||
       !settings.showLyricsTranslation ||
       !currentTrack ||
+      lyricsLoading ||
+      lyricsVideoId !== currentTrack.videoId ||
       !lyrics ||
       lyrics.lines.length === 0
     ) {
@@ -234,7 +237,7 @@ export const FullscreenKaraokeStage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [stageOpen, settings.showLyricsTranslation, currentTrack?.videoId, lyrics?.lines.length]);
+  }, [stageOpen, settings.showLyricsTranslation, currentTrack?.videoId, lyrics, lyricsLoading, lyricsVideoId]);
 
   // Dock/undock live video slot — hide cleanly whenever ANY modal or popover overlays the stage
   const stageOverlayOpen =

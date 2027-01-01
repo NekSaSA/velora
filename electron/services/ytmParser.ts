@@ -15,6 +15,9 @@ import type {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+const MEDIA_TYPE_LABEL_RE =
+  /^(Песня|Композиция|Трек|Song|Track|Видео|Видеоклип|Video|Music Video|Клип|Эпизод|Выпуск|Episode|Подкаст|Podcast|Сингл|Single|Альбом|Album|EP|Titel|Lied|Musikvideo|Folge)$/i;
+
 export function upscaleThumbnail(url: string | undefined, size = 544): string {
   if (!url) return '';
   if (url.startsWith('//')) url = `https:${url}`;
@@ -157,7 +160,7 @@ export function parseTrackFromListItem(item: any, fallbackAlbum?: { name: string
       durationText = text;
     } else if (/просмотр|views|plays|прослуш/i.test(text)) {
       plays = text;
-    } else if (artists.length === 0 && !/^(Песня|Song|Видео|Video|Клип|Эпизод)$/i.test(text)) {
+    } else if (artists.length === 0 && !MEDIA_TYPE_LABEL_RE.test(text)) {
       artists.push({ name: text });
     }
   }
@@ -833,7 +836,7 @@ export function parseNextQueueResponse(json: any): {
           album = { name: text, id: getBrowseId(r.navigationEndpoint) };
         } else if (pt === 'MUSIC_PAGE_TYPE_ARTIST') {
           artists.push({ name: text, id: getBrowseId(r.navigationEndpoint) });
-        } else if (!/^\d{4}$/.test(text) && !/просмотр|views|plays/i.test(text) && artists.length === 0) {
+        } else if (!/^\d{4}$/.test(text) && !/просмотр|views|plays/i.test(text) && !MEDIA_TYPE_LABEL_RE.test(text) && artists.length === 0) {
           artists.push({ name: text });
         }
       }

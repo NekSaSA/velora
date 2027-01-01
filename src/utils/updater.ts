@@ -1,4 +1,4 @@
-export const APP_VERSION = '3.1.0';
+export const APP_VERSION = '3.1.1';
 export const GITHUB_REPO = 'NekSaSA/velora';
 
 function parseSemver(v: string): { nums: number[]; pre: string } {

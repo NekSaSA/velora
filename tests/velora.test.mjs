@@ -159,8 +159,8 @@ test('romanizeLine resets prolonged vowel across whitespace and maps ゔ', () =>
   assert.equal(rom.romanizeLine('ゔぁ'), 'vua');
 });
 
-test('v3.1.0 bridge guards and APP_VERSION match release', () => {
-  assert.equal(upd.APP_VERSION, '3.1.0');
+test('v3.1.1 bridge guards and APP_VERSION match release', () => {
+  assert.equal(upd.APP_VERSION, '3.1.1');
   const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
   assert.ok(bridgeSrc.includes("'navidrome:fetch'"));
   assert.ok(bridgeSrc.includes("'auth:openYtmLogin'"));
@@ -409,4 +409,46 @@ test('mobile.html relative asset links, manifest.webmanifest, sw.js, and dist ic
   const icon180 = fs.readFileSync(icon180Path);
   assert.equal(icon180.readUInt32BE(16), 180);
   assert.equal(icon180.readUInt32BE(20), 180);
+});
+
+test('cleanArtistName and ytmParser skip YTM media-type labels like Композиция', () => {
+  const lyricsCore = loadTs('src/providers/lyricsCore.ts');
+  assert.equal(lyricsCore.cleanArtistName('Композиция, Tate McRae'), 'Tate McRae');
+  assert.equal(lyricsCore.cleanArtistName('Song • Billie Eilish'), 'Billie Eilish');
+  assert.equal(lyricsCore.cleanArtistName('Видео, LISA - Topic'), 'LISA');
+
+  const ytmParser = loadTs('electron/services/ytmParser.ts');
+  const parsed = ytmParser.parseTrackFromListItem({
+    playlistItemData: { videoId: 'RqeTpaZD9Qo' },
+    flexColumns: [
+      {
+        musicResponsiveListItemFlexColumnRenderer: {
+          text: { runs: [{ text: 'Sports car' }] },
+        },
+      },
+      {
+        musicResponsiveListItemFlexColumnRenderer: {
+          text: {
+            runs: [
+              { text: 'Композиция' },
+              { text: ' • ' },
+              { text: 'Tate McRae' },
+              { text: ' • ' },
+              { text: '2:45' },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  assert.ok(parsed);
+  assert.deepEqual(parsed.artists, [{ name: 'Tate McRae' }]);
+});
+
+test('lyrics translation cache guards and karaoke lyricsVideoId check exist', () => {
+  const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
+  const stageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FullscreenKaraokeStage.tsx'), 'utf8');
+  assert.ok(bridgeSrc.includes('if (translatedCount > 0)'));
+  assert.ok(bridgeSrc.includes('clients5.google.com/translate_a/t?client=dict-chrome-ex'));
+  assert.ok(stageSrc.includes('lyricsVideoId !== currentTrack.videoId'));
 });

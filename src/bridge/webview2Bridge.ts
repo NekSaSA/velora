@@ -740,6 +740,35 @@ export function installWebView2BridgeIfNeeded(): void {
         }
       }
     }
+    if (!hit && cleanTitle.length >= 2) {
+      const tq = new URLSearchParams({ track_name: cleanTitle });
+      const byTitle = await httpFetchJson(`https://lrclib.net/api/search?${tq}`);
+      if (Array.isArray(byTitle) && byTitle.length > 0) {
+        const artistLower = cleanArtist.toLowerCase();
+        const scoredTitle = byTitle
+          .map((item: any) => {
+            let score = 0;
+            if (item.syncedLyrics) score += 50;
+            else if (item.plainLyrics) score += 10;
+            const itemArtist = String(item.artistName || '').toLowerCase();
+            if (artistLower && itemArtist && (itemArtist.includes(artistLower) || artistLower.includes(itemArtist))) {
+              score += 40;
+            }
+            if (dur > 0 && typeof item.duration === 'number') {
+              const diff = Math.abs(item.duration - dur);
+              if (diff <= 3) score += 30;
+              else if (diff <= 5) score += 20;
+              else if (diff <= 10) score += 10;
+            }
+            return { item, score };
+          })
+          .filter((x: any) => x.score >= 40)
+          .sort((a: any, b: any) => b.score - a.score);
+        if (scoredTitle.length > 0) {
+          hit = scoredTitle[0].item;
+        }
+      }
+    }
     if (hit?.syncedLyrics) {
       const lines = parseSyncedLrcToKaraoke(hit.syncedLyrics, dur);
       if (lines.length > 0) {
@@ -1369,7 +1398,7 @@ export function installWebView2BridgeIfNeeded(): void {
         const cached = cache[key];
         if (cached?.result) {
           const isEmpty = cached.result.source === 'none' && cached.result.lines.length === 0;
-          if (!isEmpty || Date.now() - (cached.savedAt || 0) < 30 * 60 * 1000) {
+          if (!isEmpty || Date.now() - (cached.savedAt || 0) < 2 * 60 * 1000) {
             return cached.result;
           }
         }
@@ -1442,8 +1471,18 @@ export function installWebView2BridgeIfNeeded(): void {
       translate: async (videoId: string, lines: string[]): Promise<string[]> => {
         if (!lines.length) return [];
         const cache = await loadTranslationCache();
-        const key = `ru:${videoId}`;
-        if (cache[key]?.lines?.length === lines.length) return cache[key].lines;
+        const targetLang = getSettingsSync().language === 'de' ? 'de' : 'ru';
+        const key = `${targetLang}:${videoId}:${lines.length}`;
+        const cached = cache[key];
+        const hasTranslatableSource = lines.some((l) =>
+          /[A-Za-z\u3040-\u30ff\uac00-\ud7af\u4e00-\u9fff]/.test(l)
+        );
+        if (
+          cached?.lines?.length === lines.length &&
+          (cached.lines.some((s) => s && s.trim().length > 0) || !hasTranslatableSource)
+        ) {
+          return cached.lines;
+        }
 
         const nonEmptyIndices: number[] = [];
         const nonEmptyTexts: string[] = [];
@@ -1455,25 +1494,61 @@ export function installWebView2BridgeIfNeeded(): void {
           }
         });
         const out = lines.map(() => '');
-        const chunkSize = 18;
+        const maxChunkLines = 14;
+        const maxChunkChars = 1400;
+        let translatedCount = 0;
+
         try {
-          for (let start = 0; start < nonEmptyTexts.length; start += chunkSize) {
-            const slice = nonEmptyTexts.slice(start, start + chunkSize);
-            const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=${encodeURIComponent(slice.join('\n'))}`;
-            const json = await httpFetchJson(url, 8000);
-            if (!Array.isArray(json) || !Array.isArray(json[0])) continue;
-            const full = json[0]
-              .map((seg: any) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
-              .join('');
-            const trLines = full.split('\n');
-            for (let i = 0; i < slice.length; i++) {
-              const targetIdx = nonEmptyIndices[start + i];
-              const tr = (trLines[i] || '').trim();
-              out[targetIdx] = tr.toLowerCase() === slice[i].toLowerCase() ? '' : tr;
+          let start = 0;
+          while (start < nonEmptyTexts.length) {
+            const slice: string[] = [];
+            let chars = 0;
+            while (start + slice.length < nonEmptyTexts.length && slice.length < maxChunkLines) {
+              const nextLine = nonEmptyTexts[start + slice.length];
+              if (slice.length > 0 && chars + nextLine.length + 1 > maxChunkChars) break;
+              slice.push(nextLine);
+              chars += nextLine.length + 1;
             }
+            const joined = slice.join('\n');
+            let trLines: string[] | null = null;
+
+            const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(joined)}`;
+            const json = await httpFetchJson(gtxUrl, 8000);
+            if (Array.isArray(json) && Array.isArray(json[0])) {
+              const full = json[0]
+                .map((seg: any) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+                .join('');
+              trLines = full.split('\n');
+            } else {
+              const c5Url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${targetLang}&q=${encodeURIComponent(joined)}`;
+              const c5 = await httpFetchJson(c5Url, 8000);
+              if (Array.isArray(c5) && c5.length > 0) {
+                const first = c5[0];
+                const full = typeof first === 'string'
+                  ? first
+                  : Array.isArray(first) && typeof first[0] === 'string'
+                    ? first[0]
+                    : '';
+                if (full) trLines = full.split('\n');
+              }
+            }
+
+            if (trLines) {
+              for (let i = 0; i < slice.length; i++) {
+                const targetIdx = nonEmptyIndices[start + i];
+                const tr = (trLines[i] || '').trim();
+                const val = tr.toLowerCase() === slice[i].toLowerCase() ? '' : tr;
+                out[targetIdx] = val;
+                if (val) translatedCount++;
+              }
+            }
+            start += slice.length;
           }
-          cache[key] = { savedAt: Date.now(), lines: out };
-          void writeJson('lyrics-translations.json', cache);
+
+          if (translatedCount > 0) {
+            cache[key] = { savedAt: Date.now(), lines: out };
+            void writeJson('lyrics-translations.json', cache);
+          }
         } catch {
           // ignore
         }

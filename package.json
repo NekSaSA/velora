@@ -1,6 +1,6 @@
 {
   "name": "velora",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "license": "MIT",
   "description": "A 0.5 MB native Windows media hub for Apple Music, YouTube Music, Spotify, Deezer, Navidrome, Local FLAC/MP3, Internet Radio, and redesigned YouTube with Dual & AI Subtitles",
   "main": "dist-electron/main.cjs",

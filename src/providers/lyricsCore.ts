@@ -15,11 +15,16 @@ export function cleanTrackTitle(raw: string): string {
     .trim();
 }
 
+const MEDIA_TYPE_LABEL_RE =
+  /^(Песня|Композиция|Трек|Song|Track|Видео|Видеоклип|Video|Music Video|Клип|Эпизод|Выпуск|Episode|Подкаст|Podcast|Сингл|Single|Альбом|Album|EP|Titel|Lied|Musikvideo|Folge)$/i;
+
 export function cleanArtistName(raw: string): string {
-  return raw
-    .split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b/i)[0]
-    .replace(/\s*-\s*topic$/i, '')
-    .trim();
+  const parts = raw
+    .split(/,|&|•|·|\bfeat\.?\b|\bft\.?\b|\bx\b/i)
+    .map((part) => part.replace(/\s*-\s*topic$/i, '').trim())
+    .filter((part) => part.length > 0 && !MEDIA_TYPE_LABEL_RE.test(part));
+  if (parts.length > 0) return parts[0];
+  return raw.replace(/\s*-\s*topic$/i, '').trim();
 }
 
 export function parseLrcTimestamp(min: string, sec: string, frac?: string): number {

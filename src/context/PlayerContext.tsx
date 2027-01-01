@@ -28,6 +28,7 @@ export interface PlayerContextValue {
   duration: number;
   palette: ExtractedPalette;
   lyrics: LyricsResult | null;
+  lyricsVideoId: string | null;
   lyricsLoading: boolean;
   stageOpen: boolean;
   setStageOpen: (v: boolean) => void;
@@ -92,6 +93,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [duration, setDuration] = useState(0);
   const [palette, setPalette] = useState<ExtractedPalette>(DEFAULT_PALETTE);
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
+  const [lyricsVideoId, setLyricsVideoId] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [stageOpen, setStageOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
@@ -171,6 +173,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!currentTrack) {
       setPalette(DEFAULT_PALETTE);
       setLyrics(null);
+      setLyricsVideoId(null);
       return;
     }
 
@@ -181,6 +184,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     setLyricsLoading(true);
     setLyrics(null);
+    setLyricsVideoId(null);
     if (window.sonora && currentTrack.source !== 'radio') {
       void window.sonora.lyrics
         .get({
@@ -192,6 +196,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then((res) => {
           if (!cancelled) {
             setLyrics(res);
+            setLyricsVideoId(currentTrack.videoId);
             setLyricsLoading(false);
           }
         })
@@ -943,6 +948,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         duration,
         palette,
         lyrics,
+        lyricsVideoId,
         lyricsLoading,
         stageOpen,
         setStageOpen,
