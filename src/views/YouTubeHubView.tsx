@@ -115,16 +115,27 @@ const VideoCardTile: React.FC<{ card: YtVideoCard }> = ({ card }) => {
   );
 };
 
-export const YouTubeHubView: React.FC<{ initialTab?: YtHubTab }> = ({ initialTab = 'home' }) => {
+export const YouTubeHubView: React.FC<{ initialTab?: YtHubTab; initialQuery?: string }> = ({ initialTab = 'home', initialQuery = '' }) => {
   const { navigate, setShowLoginModal, libraryRevision, t } = useApp();
   const { resumeHistory, openVideo, removeResumeEntry } = useYouTube();
   const [tab, setTab] = useState<YtHubTab>(initialTab);
-  const [query, setQuery] = useState('');
-  const [activeSearch, setActiveSearch] = useState('');
+  const [query, setQuery] = useState(initialQuery);
+  const [activeSearch, setActiveSearch] = useState(initialQuery.trim());
   const [videos, setVideos] = useState<YtVideoCard[]>([]);
   const [playlists, setPlaylists] = useState<YtPlaylistItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialQuery) {
+      setQuery(initialQuery);
+      setActiveSearch(initialQuery.trim());
+    }
+  }, [initialQuery]);
 
   const loadData = async (nextTab: YtHubTab, searchTerm: string) => {
     const yt = window.sonora?.youtube;

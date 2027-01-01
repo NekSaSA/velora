@@ -91,10 +91,12 @@ export const MobileConnectModal: React.FC = () => {
 
       <div className="dialog-body form-stack" style={{ gap: 14, alignItems: 'center' }}>
         {info?.qrSvg ? (
-          <div
+          <img
             className="mobile-qr-card"
-            aria-label="QR-код для открытия Sonora на iPhone"
-            dangerouslySetInnerHTML={{ __html: info.qrSvg }}
+            alt="QR code to open Velora on iPhone"
+            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(info.qrSvg)}`}
+            width={210}
+            height={210}
           />
         ) : (
           <div className="skeleton" style={{ width: 210, height: 210 }} />
@@ -119,7 +121,7 @@ export const MobileConnectModal: React.FC = () => {
           <li>Подключите iPhone к тому же Wi-Fi, что и этот ПК.</li>
           <li>Наведите камеру на QR-код и откройте ссылку в <strong>Safari</strong>.</li>
           <li>
-            Нажмите <strong>«Поделиться» → «На экран Домой»</strong> — иконка Sonora появится как нативное приложение без рамок.
+            Нажмите <strong>«Поделиться» → «На экран Домой»</strong> — иконка Velora появится как нативное приложение без рамок.
           </li>
         </ol>
 
@@ -699,6 +701,7 @@ export const SettingsModal: React.FC = () => {
           })()}
         </div>
 
+        {window.sonora?.runtime === 'webview2' && (
         <div className="setting-row">
           <div>
             <div className="setting-label">{t('settings.sponsorBlock')}</div>
@@ -714,6 +717,7 @@ export const SettingsModal: React.FC = () => {
             <span className="toggle-knob" />
           </button>
         </div>
+        )}
 
         <div className="setting-row">
           <div>
@@ -747,7 +751,7 @@ export const SettingsModal: React.FC = () => {
               className="btn-primary"
               href={updateCheck.releaseUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, height: 34, padding: '0 14px', fontSize: 13 }}
             >
               <ExternalLink size={14} />

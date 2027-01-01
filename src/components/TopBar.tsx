@@ -136,7 +136,7 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               className="icon-btn"
-              title="Открыть Sonora на iPhone"
+              title="Open Velora on iPhone"
               aria-label="Открыть на iPhone"
               onClick={() => setShowMobileModal(true)}
             >

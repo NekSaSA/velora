@@ -26,7 +26,7 @@ export const LocalLibraryView: React.FC = () => {
     try {
       const items = await localApi.scanFolders(folderList);
       const mapped: Track[] = items.map((it) => {
-        const encodedRel = it.relPath.split('/').map(encodeURIComponent).join('/');
+        const encodedRel = it.relPath.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/');
         return {
           videoId: `local:${it.folderIndex}:${it.relPath}`,
           title: it.title || it.relPath,

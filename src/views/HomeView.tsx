@@ -16,14 +16,6 @@ import { TrackList } from '../components/TrackList';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 
-const QUICK_MOODS = [
-  { id: 'focus', label: 'Фокус', query: 'lofi instrumental focus study music', Icon: Headphones },
-  { id: 'workout', label: 'Тренировка', query: 'high energy workout phonk hip hop', Icon: Dumbbell },
-  { id: 'night', label: 'Ночь', query: 'late night chill rnb ambient vibe', Icon: Moon },
-  { id: 'drive', label: 'Дорога', query: 'night drive synthwave pop hits', Icon: Car },
-  { id: 'chill', label: 'Чилл', query: 'relaxing indie acoustic chill playlist', Icon: Sparkles },
-];
-
 export const HomeView: React.FC = () => {
   const { auth, login, provider, libraryRevision, updateSettings, t } = useApp();
   const { playTrack, startMoodMix } = usePlayer();

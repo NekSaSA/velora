@@ -80,39 +80,65 @@ export function md5Hex(input: string): string {
   return toHexLE(a0) + toHexLE(b0) + toHexLE(c0) + toHexLE(d0);
 }
 
+export function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function generateSalt(): string {
+  const bytes = new Uint8Array(9);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
 export function buildSubsonicUrl(
   cfg: SubsonicConfig,
   endpoint: string,
   extraParams?: Record<string, string | number>,
-  salt = 'velora01'
+  salt?: string
 ): string {
-  const base = cfg.url.replace(/\/+$/, '');
-  const token = md5Hex(cfg.password + salt);
-  const params = new URLSearchParams({
-    u: cfg.username,
-    t: token,
-    s: salt,
-    v: '1.16.1',
-    c: 'Velora',
-    f: 'json',
-  });
+  const baseUri = new URL(cfg.url);
+  if (baseUri.protocol !== 'https:' && baseUri.protocol !== 'http:') {
+    throw new Error('Subsonic URL must use http:// or https://');
+  }
+  const cleanSalt = salt || generateSalt();
+  const token = md5Hex(cfg.password + cleanSalt);
+  const basePath = baseUri.pathname.replace(/\/+$/, '');
+  const u = new URL(`${baseUri.origin}${basePath}/rest/${endpoint.replace(/^\/+/, '')}`);
+  u.searchParams.set('u', cfg.username);
+  u.searchParams.set('t', token);
+  u.searchParams.set('s', cleanSalt);
+  u.searchParams.set('v', '1.16.1');
+  u.searchParams.set('c', 'Velora');
+  u.searchParams.set('f', 'json');
   if (extraParams) {
     for (const [k, v] of Object.entries(extraParams)) {
-      params.set(k, String(v));
+      u.searchParams.set(k, String(v));
     }
   }
-  return `${base}/rest/${endpoint.replace(/^\/+/, '')}?${params.toString()}`;
+  return u.toString();
+}
+
+function toArray<T>(val: T | T[] | undefined | null): T[] {
+  if (!val) return [];
+  return Array.isArray(val) ? val : [val];
 }
 
 export function parseSubsonicSongs(raw: unknown, cfg: SubsonicConfig): Track[] {
   const root = (raw as { 'subsonic-response'?: Record<string, any> })?.['subsonic-response'];
-  const list: any[] =
+  const list = toArray<any>(
     root?.randomSongs?.song ||
     root?.searchResult3?.song ||
     root?.album?.song ||
-    root?.playlist?.entry ||
-    [];
-  if (!Array.isArray(list)) return [];
+    root?.playlist?.entry
+  );
   return list
     .filter((s) => s && s.id)
     .map((s) => {
@@ -140,8 +166,7 @@ export function parseSubsonicSongs(raw: unknown, cfg: SubsonicConfig): Track[] {
 
 export function parseSubsonicAlbums(raw: unknown, cfg: SubsonicConfig): AlbumSummary[] {
   const root = (raw as { 'subsonic-response'?: Record<string, any> })?.['subsonic-response'];
-  const list: any[] = root?.albumList2?.album || root?.searchResult3?.album || [];
-  if (!Array.isArray(list)) return [];
+  const list = toArray<any>(root?.albumList2?.album || root?.searchResult3?.album);
   return list
     .filter((a) => a && a.id)
     .map((a) => ({
@@ -157,8 +182,7 @@ export function parseSubsonicAlbums(raw: unknown, cfg: SubsonicConfig): AlbumSum
 
 export function parseSubsonicPlaylists(raw: unknown, cfg: SubsonicConfig): PlaylistSummary[] {
   const root = (raw as { 'subsonic-response'?: Record<string, any> })?.['subsonic-response'];
-  const list: any[] = root?.playlists?.playlist || [];
-  if (!Array.isArray(list)) return [];
+  const list = toArray<any>(root?.playlists?.playlist);
   return list
     .filter((p) => p && p.id)
     .map((p) => ({

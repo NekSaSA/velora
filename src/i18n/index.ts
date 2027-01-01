@@ -397,7 +397,7 @@ export function t(lang: AppLanguage | undefined, key: I18nKey, vars?: Record<str
   let str = dict[key] ?? EN[key] ?? key;
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
-      str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+      str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), () => String(v));
     }
   }
   return str;

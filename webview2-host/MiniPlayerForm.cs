@@ -88,6 +88,15 @@ namespace SonoraHost
                     wwwDir,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
+                core.NavigationStarting += (s, e) =>
+                {
+                    if (string.IsNullOrEmpty(e.Uri) ||
+                        (!e.Uri.StartsWith("https://velora.app/", StringComparison.OrdinalIgnoreCase) &&
+                         !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        e.Cancel = true;
+                    }
+                };
                 core.WebMessageReceived += OnWebMessage;
                 core.NavigationCompleted += (s, e) =>
                 {
@@ -106,6 +115,10 @@ namespace SonoraHost
         {
             try
             {
+                if (e.Source == null || !e.Source.StartsWith("https://velora.app/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
                 string raw = e.TryGetWebMessageAsString();
                 if (string.IsNullOrEmpty(raw)) return;
                 var msg = _json.Deserialize<Dictionary<string, object>>(raw);
@@ -152,11 +165,13 @@ namespace SonoraHost
 
         public void PushStateRaw(string stateJson)
         {
-            _pendingStateJson = stateJson;
+            string safe = string.IsNullOrWhiteSpace(stateJson) ? "{}" : stateJson.Trim();
+            if (!safe.StartsWith("{") || !safe.EndsWith("}")) return;
+            _pendingStateJson = safe;
             if (!_initialized || IsDisposed || _webView.CoreWebView2 == null) return;
             try
             {
-                string envelope = "{\"event\":\"mini:state\",\"payload\":" + stateJson + "}";
+                string envelope = "{\"event\":\"mini:state\",\"payload\":" + safe + "}";
                 _webView.CoreWebView2.PostWebMessageAsJson(envelope);
             }
             catch { }

@@ -259,7 +259,7 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     []
   );
 
-  // Hydrate persisted state (last active video, resume history, subtitle preferences) once on mount
+  // Hydrate persisted state once on mount — preserve any mutations made before hydration completed
   useEffect(() => {
     const yt = window.sonora?.youtube;
     if (!yt) return;
@@ -269,18 +269,21 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       stateHydratedRef.current = true;
       setSubtitlePrefs({ ...DEFAULT_YT_SUBTITLE_PREFS, ...(saved.subtitlePrefs || {}) });
       const hist = Array.isArray(saved.resumeHistory) ? saved.resumeHistory : [];
-      setResumeHistory(hist);
-      resumeHistoryRef.current = hist;
-      if (saved.bookmarks && typeof saved.bookmarks === 'object') {
-        setBookmarksByVideo(saved.bookmarks);
-        bookmarksByVideoRef.current = saved.bookmarks;
+      if (resumeHistoryRef.current.length === 0) {
+        setResumeHistory(hist);
+        resumeHistoryRef.current = hist;
       }
-      if (Array.isArray(saved.queue)) {
+      if (saved.bookmarks && typeof saved.bookmarks === 'object') {
+        const mergedBm = { ...saved.bookmarks, ...bookmarksByVideoRef.current };
+        setBookmarksByVideo(mergedBm);
+        bookmarksByVideoRef.current = mergedBm;
+      }
+      if (Array.isArray(saved.queue) && videoQueueRef.current.length === 0) {
         setVideoQueue(saved.queue);
         videoQueueRef.current = saved.queue;
       }
 
-      if (saved.lastActive && saved.lastActive.card?.videoId) {
+      if (!activeVideoRef.current && saved.lastActive && saved.lastActive.card?.videoId) {
         const la = saved.lastActive;
         setActiveVideo(la.card);
         setAudioOnlyState(Boolean(la.audioOnly));
@@ -357,7 +360,7 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const parsed = res.ok && res.body ? parseSponsorSegments(JSON.parse(res.body)) : [];
         setSponsorSegments(parsed);
         sponsorSegmentsRef.current = parsed;
-        void yt?.setSponsorSegments?.(parsed);
+        void yt?.setSponsorSegments?.(sponsorEnabledRef.current ? parsed : []);
       })
       .catch(() => {
         if (!cancelled) {
@@ -442,8 +445,14 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (prefs.mode === 'dual' && prefs.secondaryLang && window.sonora?.youtube) {
           void window.sonora.youtube
             .translateBatch([baseText], prefs.secondaryLang)
-            .then(([tr]) => applyCue(tr && tr !== baseText ? tr : undefined))
-            .catch(() => applyCue());
+            .then(([tr]) => {
+              if (!aiActiveRef.current || activeVideoRef.current?.videoId !== curVid) return;
+              applyCue(tr && tr !== baseText ? tr : undefined);
+            })
+            .catch(() => {
+              if (!aiActiveRef.current || activeVideoRef.current?.videoId !== curVid) return;
+              applyCue();
+            });
         } else {
           applyCue();
         }
@@ -540,19 +549,25 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       let dual: YtDualCue[] = alignDualCues(parsed, []);
       if (nextMode === 'dual' && prefs.secondaryLang && yt) {
-        setAiStatus('Перевод субтитров…');
-        const tr = await yt.translateBatch(parsed.map((c) => c.text), prefs.secondaryLang);
-        dual = parsed.map((c, idx) => ({
-          startMs: c.startMs,
-          endMs: c.endMs,
-          primary: c.text,
-          secondary: tr[idx] && tr[idx] !== c.text ? tr[idx] : undefined,
-        }));
-        setAiStatus('');
+        setAiStatus('Translating subtitles…');
+        try {
+          const tr = await yt.translateBatch(parsed.map((c) => c.text), prefs.secondaryLang);
+          if ((activeVideoRef.current?.videoId || '__file__') !== vid) return;
+          dual = parsed.map((c, idx) => ({
+            startMs: c.startMs,
+            endMs: c.endMs,
+            primary: c.text,
+            secondary: tr[idx] && tr[idx] !== c.text ? tr[idx] : undefined,
+          }));
+        } catch {
+          showToast('Subtitle translation failed — loaded original cues');
+        } finally {
+          setAiStatus('');
+        }
       }
       setSubtitleSource('file');
-      pushSubsToPlayer(dual, true, `Загружен файл субтитров (${dual.length})`);
-      showToast(`Загружено ${dual.length} строк субтитров`);
+      pushSubsToPlayer(dual, true, `Loaded subtitle file (${dual.length})`);
+      showToast(`Loaded ${dual.length} subtitle lines`);
     },
     [persistNow, pushSubsToPlayer, showToast, stopAiSubtitles]
   );
@@ -569,7 +584,6 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (tracks.length > 0) {
       const key = `${vid}|${subtitlePrefs.mode}|${subtitlePrefs.primaryLang}|${subtitlePrefs.secondaryLang}|${tracks.map((t) => t.langCode + (t.kind || '')).join(',')}`;
       if (loadedSubsKeyRef.current === key) return;
-      loadedSubsKeyRef.current = key;
 
       stopAiSubtitles();
       let cancelled = false;
@@ -580,6 +594,7 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (cancelled) return;
         const primaryCues = parseJson3Captions(pJson);
         if (!primaryCues.length) return;
+        loadedSubsKeyRef.current = key;
 
         let dual: YtDualCue[] = alignDualCues(primaryCues, []);
         if (
@@ -664,6 +679,10 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const yt = window.sonora?.youtube;
     if (!yt) return;
     const offTick = yt.onTick((t) => {
+      // Ignore stale ticks from a previously playing video during rapid switches
+      if (t.videoId && activeVideoRef.current && t.videoId !== activeVideoRef.current.videoId) {
+        return;
+      }
       setTick(t);
       tickRef.current = t;
 
@@ -742,8 +761,14 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return;
       }
       if (!chunk.pcmBase64 || !chunk.videoId) return;
+      if (chunk.videoId !== activeVideoRef.current?.videoId) return;
+      let pcm: Float32Array;
+      try {
+        pcm = base64ToFloat32(chunk.pcmBase64);
+      } catch {
+        return;
+      }
       const worker = ensureAiWorker();
-      const pcm = base64ToFloat32(chunk.pcmBase64);
       aiChunkSeqRef.current += 1;
       worker.postMessage(
         {
@@ -1111,8 +1136,27 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [persistNow]
   );
 
+  // Sync SponsorBlock scrubber markers immediately when toggled
+  useEffect(() => {
+    const enabled = settings.sponsorBlock !== false;
+    void window.sonora?.youtube?.setSponsorSegments?.(enabled ? sponsorSegments : []);
+  }, [settings.sponsorBlock, sponsorSegments]);
+
   const exportSubtitlesSrt = useCallback(async () => {
-    const cues = lastCustomCuesRef.current;
+    let cues = lastCustomCuesRef.current;
+    if (!cues.length) {
+      const yt = window.sonora?.youtube;
+      const primaryTrack = pickPrimaryTrack(tickRef.current.captionTracks || [], subtitlePrefsRef.current.primaryLang);
+      if (yt && primaryTrack?.baseUrl) {
+        try {
+          const pJson = await yt.fetchCaptionTrackJson(primaryTrack.baseUrl);
+          const parsed = parseJson3Captions(pJson);
+          cues = alignDualCues(parsed, []);
+        } catch {
+          cues = [];
+        }
+      }
+    }
     if (!cues.length) {
       showToast('No subtitles loaded to export');
       return;
@@ -1125,12 +1169,17 @@ export const YouTubeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       showToast('Save dialog unavailable');
       return;
     }
-    const res = await window.sonora.saveTextFile(
-      content,
-      `${base}.srt`,
-      'SubRip Subtitles (*.srt)|*.srt|All files (*.*)|*.*'
-    );
-    if (res.ok) showToast('Exported .SRT subtitles');
+    try {
+      const res = await window.sonora.saveTextFile(
+        content,
+        `${base}.srt`,
+        'SubRip Subtitles (*.srt)|*.srt|Text file (*.txt)|*.txt'
+      );
+      if (res.ok) showToast('Exported .SRT subtitles');
+      else if ((res as { error?: string }).error) showToast((res as { error?: string }).error!);
+    } catch {
+      showToast('Failed to export .SRT subtitles');
+    }
   }, [showToast]);
 
   const isBackgroundPlaying = Boolean(activeVideo && !tick.paused && !pipOpen);

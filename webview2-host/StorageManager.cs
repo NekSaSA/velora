@@ -1,18 +1,35 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace SonoraHost
 {
-    internal sealed class StorageManager
+    internal sealed class StorageManager : IDisposable
     {
         public readonly string DataDir;
         private readonly HttpClient _http;
         private readonly object _fileLock = new object();
+        private const long MaxTextBytes = 8 * 1024 * 1024;
+        private const long MaxImageBytes = 10 * 1024 * 1024;
+        private const long MaxPngSaveBytes = 15 * 1024 * 1024;
+        private const int MaxRedirects = 5;
+
+        private static readonly HashSet<string> AllowedImageMimes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"
+        };
+
+        private static readonly HashSet<string> AllowedSaveTextExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".srt", ".vtt", ".txt", ".json", ".lrc"
+        };
 
         public StorageManager(string overrideDataDir = null)
         {
@@ -26,14 +43,20 @@ namespace SonoraHost
 
             var handler = new HttpClientHandler
             {
-                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate,
+                AllowAutoRedirect = false,
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             };
             _http = new HttpClient(handler);
-            _http.Timeout = TimeSpan.FromSeconds(12);
+            _http.Timeout = Timeout.InfiniteTimeSpan;
             _http.DefaultRequestHeaders.TryAddWithoutValidation(
                 "User-Agent",
                 "VeloraDesktop/3.0 (Windows WebView2)"
             );
+        }
+
+        public void Dispose()
+        {
+            try { _http.Dispose(); } catch { }
         }
 
         private string SafePath(string name)
@@ -65,14 +88,149 @@ namespace SonoraHost
             lock (_fileLock)
             {
                 string path = SafePath(fileName);
-                string tmp = path + ".tmp";
-                File.WriteAllText(tmp, json ?? "{}", Encoding.UTF8);
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
+                string tmp = path + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+                File.WriteAllText(tmp, json ?? "{}", new UTF8Encoding(false));
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        File.Replace(tmp, path, path + ".bak", true);
+                    }
+                    catch
+                    {
+                        File.Copy(tmp, path, true);
+                        try { File.Delete(tmp); } catch { }
+                    }
+                }
+                else
+                {
+                    File.Move(tmp, path);
+                }
             }
         }
 
-        public async Task<Dictionary<string, object>> HttpFetchAsync(string url, int timeoutMs)
+        private static bool IsPrivateOrRestrictedIp(IPAddress ip)
+        {
+            if (ip == null) return true;
+            if (IPAddress.IsLoopback(ip)) return true;
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            byte[] b = ip.GetAddressBytes();
+            if (ip.AddressFamily == AddressFamily.InterNetwork && b.Length == 4)
+            {
+                if (b[0] == 0) return true; // 0.0.0.0/8
+                if (b[0] == 10) return true; // 10.0.0.0/8
+                if (b[0] == 127) return true; // 127.0.0.0/8
+                if (b[0] == 169 && b[1] == 254) return true; // link-local / cloud metadata
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true; // 172.16.0.0/12
+                if (b[0] == 192 && b[1] == 168) return true; // 192.168.0.0/16
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true; // CGNAT
+                return false;
+            }
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6 && b.Length == 16)
+            {
+                if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast) return true;
+                if ((b[0] & 0xFE) == 0xFC) return true; // ULA fc00::/7
+                return false;
+            }
+            return true;
+        }
+
+        private static async Task<bool> IsSafeRemoteUriAsync(Uri uri, string allowedPrivateOrigin)
+        {
+            if (uri == null || (uri.Scheme != "https" && uri.Scheme != "http")) return false;
+            string host = uri.Host;
+            if (string.IsNullOrWhiteSpace(host)) return false;
+            if (!string.IsNullOrWhiteSpace(allowedPrivateOrigin))
+            {
+                Uri allowUri;
+                if (Uri.TryCreate(allowedPrivateOrigin, UriKind.Absolute, out allowUri) &&
+                    string.Equals(uri.Scheme, allowUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(uri.Host, allowUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                    uri.Port == allowUri.Port)
+                {
+                    return true;
+                }
+            }
+            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return false;
+            IPAddress parsedIp;
+            if (IPAddress.TryParse(host, out parsedIp))
+            {
+                return !IsPrivateOrRestrictedIp(parsedIp);
+            }
+            try
+            {
+                IPAddress[] addrs = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
+                if (addrs == null || addrs.Length == 0) return false;
+                for (int i = 0; i < addrs.Length; i++)
+                {
+                    if (IsPrivateOrRestrictedIp(addrs[i])) return false;
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static async Task<byte[]> ReadBytesCappedAsync(HttpContent content, long maxBytes, CancellationToken ct)
+        {
+            using (var stream = await content.ReadAsStreamAsync().ConfigureAwait(false))
+            using (var ms = new MemoryStream())
+            {
+                byte[] buf = new byte[16384];
+                long total = 0;
+                int read;
+                while ((read = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                {
+                    total += read;
+                    if (total > maxBytes) throw new InvalidOperationException("Response exceeds size limit");
+                    ms.Write(buf, 0, read);
+                }
+                return ms.ToArray();
+            }
+        }
+
+        private async Task<HttpResponseMessage> SendSafeGetAsync(Uri startUri, string allowedPrivateOrigin, CancellationToken ct)
+        {
+            Uri cur = startUri;
+            for (int hop = 0; hop <= MaxRedirects; hop++)
+            {
+                bool safe = await IsSafeRemoteUriAsync(cur, allowedPrivateOrigin).ConfigureAwait(false);
+                if (!safe) throw new InvalidOperationException("Blocked restricted URL destination");
+                var resp = await _http.GetAsync(cur, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                int code = (int)resp.StatusCode;
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
+                {
+                    Uri loc = resp.Headers.Location;
+                    resp.Dispose();
+                    if (loc == null) throw new InvalidOperationException("Redirect missing Location header");
+                    cur = loc.IsAbsoluteUri ? loc : new Uri(cur, loc);
+                    continue;
+                }
+                return resp;
+            }
+            throw new InvalidOperationException("Too many redirects");
+        }
+
+        private string ReadConfiguredNavidromeOrigin()
+        {
+            try
+            {
+                string raw = ReadJsonRaw("settings.json", "{}");
+                var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
+                var dict = ser.Deserialize<Dictionary<string, object>>(raw);
+                if (dict != null && dict.ContainsKey("navidrome") && dict["navidrome"] is Dictionary<string, object>)
+                {
+                    var nav = (Dictionary<string, object>)dict["navidrome"];
+                    if (nav.ContainsKey("url") && nav["url"] is string) return (string)nav["url"];
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public async Task<Dictionary<string, object>> HttpFetchAsync(string url, int timeoutMs, string allowedOriginOverride = null)
         {
             if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("Empty URL");
             Uri uri;
@@ -80,11 +238,16 @@ namespace SonoraHost
             {
                 throw new ArgumentException("Unsupported URL scheme");
             }
+            int clampedMs = timeoutMs > 0 ? Math.Min(timeoutMs, 25000) : 8000;
+            string allowedOrigin = !string.IsNullOrWhiteSpace(allowedOriginOverride)
+                ? allowedOriginOverride
+                : ReadConfiguredNavidromeOrigin();
 
-            using (var cts = new System.Threading.CancellationTokenSource(timeoutMs > 0 ? timeoutMs : 8000))
-            using (var resp = await _http.GetAsync(uri, cts.Token).ConfigureAwait(false))
+            using (var cts = new CancellationTokenSource(clampedMs))
+            using (var resp = await SendSafeGetAsync(uri, allowedOrigin, cts.Token).ConfigureAwait(false))
             {
-                string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                byte[] bytes = await ReadBytesCappedAsync(resp.Content, MaxTextBytes, cts.Token).ConfigureAwait(false);
+                string body = Encoding.UTF8.GetString(bytes);
                 return new Dictionary<string, object>
                 {
                     { "ok", resp.IsSuccessStatusCode },
@@ -104,14 +267,15 @@ namespace SonoraHost
             }
             try
             {
-                using (var resp = await _http.GetAsync(uri).ConfigureAwait(false))
+                using (var cts = new CancellationTokenSource(10000))
+                using (var resp = await SendSafeGetAsync(uri, ReadConfiguredNavidromeOrigin(), cts.Token).ConfigureAwait(false))
                 {
                     if (!resp.IsSuccessStatusCode) return null;
-                    byte[] bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
                     string ct = resp.Content.Headers.ContentType != null
                         ? resp.Content.Headers.ContentType.MediaType
                         : "image/jpeg";
-                    if (string.IsNullOrEmpty(ct)) ct = "image/jpeg";
+                    if (string.IsNullOrEmpty(ct) || !AllowedImageMimes.Contains(ct)) return null;
+                    byte[] bytes = await ReadBytesCappedAsync(resp.Content, MaxImageBytes, cts.Token).ConfigureAwait(false);
                     return "data:" + ct + ";base64," + Convert.ToBase64String(bytes);
                 }
             }
@@ -153,22 +317,44 @@ namespace SonoraHost
 
         public Dictionary<string, object> SavePngDataUrl(IWin32Window owner, string dataUrl, string suggestedName)
         {
-            if (string.IsNullOrEmpty(dataUrl))
+            if (string.IsNullOrEmpty(dataUrl) || !dataUrl.StartsWith("data:image/png;base64,", StringComparison.OrdinalIgnoreCase))
             {
-                return new Dictionary<string, object> { { "ok", false }, { "error", "Empty image data" } };
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Invalid PNG data URL" } };
             }
+            string b64 = dataUrl.Substring("data:image/png;base64,".Length);
+            if (b64.Length > (MaxPngSaveBytes * 4 / 3) + 16)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Image is too large" } };
+            }
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(b64);
+                if (bytes.Length > MaxPngSaveBytes || bytes.Length < 8)
+                {
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Invalid PNG payload size" } };
+                }
+            }
+            catch
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Corrupted PNG base64 data" } };
+            }
+
+            string cleanName = Path.GetFileName(suggestedName ?? "");
+            if (string.IsNullOrWhiteSpace(cleanName)) cleanName = "velora-quote.png";
+            if (!cleanName.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) cleanName += ".png";
+
             using (var dlg = new SaveFileDialog())
             {
-                dlg.Title = "Сохранить карточку-цитату";
-                dlg.Filter = "PNG изображение|*.png";
-                dlg.FileName = string.IsNullOrWhiteSpace(suggestedName) ? "velora-quote.png" : suggestedName;
+                dlg.Title = "Save PNG — Velora";
+                dlg.Filter = "PNG Image|*.png";
+                dlg.DefaultExt = "png";
+                dlg.AddExtension = true;
+                dlg.FileName = cleanName;
                 if (dlg.ShowDialog(owner) != DialogResult.OK)
                 {
                     return new Dictionary<string, object> { { "ok", false } };
                 }
-                int comma = dataUrl.IndexOf(',');
-                string b64 = comma >= 0 ? dataUrl.Substring(comma + 1) : dataUrl;
-                byte[] bytes = Convert.FromBase64String(b64);
                 File.WriteAllBytes(dlg.FileName, bytes);
                 return new Dictionary<string, object>
                 {
@@ -182,17 +368,33 @@ namespace SonoraHost
         {
             using (var dlg = new SaveFileDialog())
             {
-                dlg.Title = "Экспорт резервной копии Velora";
+                dlg.Title = "Export Velora Backup";
                 dlg.Filter = "JSON|*.json";
+                dlg.DefaultExt = "json";
+                dlg.AddExtension = true;
                 dlg.FileName = "velora-backup.json";
                 if (dlg.ShowDialog(owner) != DialogResult.OK)
                 {
                     return new Dictionary<string, object> { { "ok", false } };
                 }
                 string settings = ReadJsonRaw("settings.json", "{}");
+                // Strip Navidrome plaintext password from exported backups
+                try
+                {
+                    var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    ser.MaxJsonLength = int.MaxValue;
+                    var dict = ser.Deserialize<Dictionary<string, object>>(settings);
+                    if (dict != null && dict.ContainsKey("navidrome") && dict["navidrome"] is Dictionary<string, object>)
+                    {
+                        var nav = (Dictionary<string, object>)dict["navidrome"];
+                        nav["password"] = "";
+                        settings = ser.Serialize(dict);
+                    }
+                }
+                catch { }
                 string stats = ReadJsonRaw("stats.json", "{}");
                 string merged = "{\"version\":2,\"settings\":" + settings + ",\"stats\":" + stats + "}";
-                File.WriteAllText(dlg.FileName, merged, Encoding.UTF8);
+                File.WriteAllText(dlg.FileName, merged, new UTF8Encoding(false));
                 return new Dictionary<string, object>
                 {
                     { "ok", true },
@@ -205,23 +407,48 @@ namespace SonoraHost
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = "Импорт резервной копии Velora";
+                dlg.Title = "Import Velora Backup";
                 dlg.Filter = "JSON|*.json";
                 if (dlg.ShowDialog(owner) != DialogResult.OK) return null;
+                var info = new FileInfo(dlg.FileName);
+                if (info.Length > 20 * 1024 * 1024) return null;
                 return File.ReadAllText(dlg.FileName, Encoding.UTF8);
             }
         }
 
         public Dictionary<string, object> SaveTextFile(IWin32Window owner, string content, string suggestedName, string filter)
         {
+            string cleanName = Path.GetFileName(suggestedName ?? "");
+            if (string.IsNullOrWhiteSpace(cleanName)) cleanName = "subtitles.srt";
+            string ext = Path.GetExtension(cleanName);
+            if (string.IsNullOrEmpty(ext) || !AllowedSaveTextExts.Contains(ext))
+            {
+                cleanName = Path.GetFileNameWithoutExtension(cleanName) + ".srt";
+                ext = ".srt";
+            }
+            string safeFilter = ext.Equals(".vtt", StringComparison.OrdinalIgnoreCase)
+                ? "WebVTT Subtitles|*.vtt|Text file|*.txt"
+                : ext.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                    ? "JSON File|*.json|Text file|*.txt"
+                    : ext.Equals(".lrc", StringComparison.OrdinalIgnoreCase)
+                        ? "Lyrics File|*.lrc|Text file|*.txt"
+                        : "SRT Subtitles|*.srt|Text file|*.txt";
+
             using (var dlg = new SaveFileDialog())
             {
                 dlg.Title = "Save File — Velora";
-                dlg.Filter = string.IsNullOrWhiteSpace(filter) ? "SRT Subtitles|*.srt|All files|*.*" : filter;
-                dlg.FileName = string.IsNullOrWhiteSpace(suggestedName) ? "subtitles.srt" : suggestedName;
+                dlg.Filter = safeFilter;
+                dlg.DefaultExt = ext.TrimStart('.');
+                dlg.AddExtension = true;
+                dlg.FileName = cleanName;
                 if (dlg.ShowDialog(owner) != DialogResult.OK)
                 {
                     return new Dictionary<string, object> { { "ok", false } };
+                }
+                string chosenExt = Path.GetExtension(dlg.FileName);
+                if (!AllowedSaveTextExts.Contains(chosenExt))
+                {
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Unsupported file extension" } };
                 }
                 File.WriteAllText(dlg.FileName, content ?? "", new UTF8Encoding(false));
                 return new Dictionary<string, object> { { "ok", true }, { "filePath", dlg.FileName } };
@@ -251,13 +478,20 @@ namespace SonoraHost
                 ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus"
             };
             const int MaxFiles = 5000;
+            const int MaxFolders = 32;
+            const int MaxStack = 1024;
+            var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            for (int fi = 0; fi < folders.Count; fi++)
+            int folderLimit = Math.Min(folders.Count, MaxFolders);
+            for (int fi = 0; fi < folderLimit; fi++)
             {
                 string root = folders[fi];
                 if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+                string rootFull;
+                try { rootFull = Path.GetFullPath(root); } catch { continue; }
                 var stack = new Stack<string>();
-                stack.Push(root);
+                stack.Push(rootFull);
+                visitedDirs.Add(rootFull);
                 while (stack.Count > 0 && results.Count < MaxFiles)
                 {
                     string cur = stack.Pop();
@@ -265,9 +499,17 @@ namespace SonoraHost
                     {
                         foreach (string sub in Directory.GetDirectories(cur))
                         {
+                            if (stack.Count >= MaxStack) break;
                             string dName = Path.GetFileName(sub);
                             if (dName.StartsWith(".")) continue;
-                            stack.Push(sub);
+                            try
+                            {
+                                if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue;
+                                string subFull = Path.GetFullPath(sub);
+                                if (!visitedDirs.Add(subFull)) continue;
+                                stack.Push(subFull);
+                            }
+                            catch { }
                         }
                         foreach (string file in Directory.GetFiles(cur))
                         {
@@ -333,12 +575,24 @@ namespace SonoraHost
                 if (hdr[0] != 'I' || hdr[1] != 'D' || hdr[2] != '3') return;
                 int ver = hdr[3];
                 if (ver < 3 || ver > 4) return;
+                byte flags = hdr[5];
+                if ((flags & 0x80) != 0) return; // Skip unsynchronised tags safely
                 int tagSize = ((hdr[6] & 0x7F) << 21) | ((hdr[7] & 0x7F) << 14) | ((hdr[8] & 0x7F) << 7) | (hdr[9] & 0x7F);
-                int readLen = Math.Min(tagSize, 262144);
+                int readLen = Math.Min(Math.Max(0, tagSize), 262144);
                 byte[] buf = new byte[readLen];
                 int got = fs.Read(buf, 0, readLen);
                 int pos = 0;
-                while (pos + 10 <= got)
+                if ((flags & 0x40) != 0)
+                {
+                    if (got < 4) return;
+                    int extSize = ver == 4
+                        ? ((buf[0] & 0x7F) << 21) | ((buf[1] & 0x7F) << 14) | ((buf[2] & 0x7F) << 7) | (buf[3] & 0x7F)
+                        : (buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3];
+                    int skip = ver == 4 ? extSize : extSize + 4;
+                    if (skip < 0 || skip > got) return;
+                    pos = skip;
+                }
+                while (pos <= got - 10)
                 {
                     if (buf[pos] == 0) break;
                     string frameId = Encoding.ASCII.GetString(buf, pos, 4);
@@ -348,7 +602,7 @@ namespace SonoraHost
                     else
                         fSize = (buf[pos + 4] << 24) | (buf[pos + 5] << 16) | (buf[pos + 6] << 8) | buf[pos + 7];
                     pos += 10;
-                    if (fSize <= 0 || pos + fSize > got) break;
+                    if (fSize <= 0 || fSize > got - pos) break;
                     if (frameId == "TIT2" || frameId == "TPE1" || frameId == "TALB")
                     {
                         string val = DecodeId3String(buf, pos, fSize);
@@ -407,14 +661,20 @@ namespace SonoraHost
                         byte[] vc = new byte[bLen];
                         int got = fs.Read(vc, 0, bLen);
                         int p = 0;
-                        if (p + 4 > got) break;
-                        int vLen = BitConverter.ToInt32(vc, p); p += 4 + Math.Max(0, vLen);
-                        if (p + 4 > got) break;
-                        int cCount = BitConverter.ToInt32(vc, p); p += 4;
-                        for (int i = 0; i < cCount && p + 4 <= got; i++)
+                        if (got < 4) break;
+                        int vLen = BitConverter.ToInt32(vc, p);
+                        p += 4;
+                        if (vLen < 0 || vLen > got - p) break;
+                        p += vLen;
+                        if (got - p < 4) break;
+                        int cCount = BitConverter.ToInt32(vc, p);
+                        p += 4;
+                        if (cCount < 0 || cCount > (got - p) / 4) break;
+                        for (int i = 0; i < cCount && got - p >= 4; i++)
                         {
-                            int sLen = BitConverter.ToInt32(vc, p); p += 4;
-                            if (sLen < 0 || p + sLen > got) break;
+                            int sLen = BitConverter.ToInt32(vc, p);
+                            p += 4;
+                            if (sLen < 0 || sLen > got - p) break;
                             string entry = Encoding.UTF8.GetString(vc, p, sLen);
                             p += sLen;
                             int eq = entry.IndexOf('=');

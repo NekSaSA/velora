@@ -1404,8 +1404,29 @@ export function installWebView2BridgeIfNeeded(): void {
           const parsed = JSON.parse(raw);
           let settings: AppSettings | undefined;
           let stats: ListeningStats | undefined;
-          if (parsed.settings) {
-            settings = await saveSettings(parsed.settings);
+          if (parsed.settings && typeof parsed.settings === 'object') {
+            const rawSet = { ...(parsed.settings as Record<string, unknown>) };
+            // Sanitize untrusted backup fields
+            if (rawSet.custom && typeof rawSet.custom === 'object') {
+              const cust = { ...(rawSet.custom as Record<string, unknown>) };
+              if (typeof cust.wallpaperDataUrl === 'string' && cust.wallpaperDataUrl &&
+                  !/^data:image\/(png|jpe?g|webp|bmp);base64,/i.test(cust.wallpaperDataUrl)) {
+                cust.wallpaperDataUrl = '';
+              }
+              rawSet.custom = cust;
+            }
+            if (rawSet.navidrome && typeof rawSet.navidrome === 'object') {
+              const nav = { ...(rawSet.navidrome as Record<string, unknown>) };
+              try {
+                const u = new URL(String(nav.url || ''));
+                if (u.protocol !== 'https:' && u.protocol !== 'http:') delete rawSet.navidrome;
+                else rawSet.navidrome = { url: u.origin + u.pathname.replace(/\/+$/, ''), username: String(nav.username || ''), password: String(nav.password || '') };
+              } catch {
+                delete rawSet.navidrome;
+              }
+            }
+            delete rawSet.localFolders; // Never import arbitrary local folder paths
+            settings = await saveSettings(rawSet as Partial<AppSettings>);
           }
           if (parsed.stats && typeof parsed.stats === 'object') {
             const safeStats: StoredStatsData = {
@@ -1579,11 +1600,13 @@ export function installWebView2BridgeIfNeeded(): void {
           .map(toTrack);
       },
       recordPlay: async (event: PlayEventRecord) => {
+        const listened = Number.isFinite(event.listenedSec) && event.listenedSec > 0 ? Math.min(event.listenedSec, 86400) : 0;
+        if (listened <= 0) return formatListeningStats(await loadStatsRaw());
         const raw = await loadStatsRaw();
-        raw.totalPlays += 1;
-        raw.totalSeconds += event.listenedSec;
+        raw.totalPlays = (Number.isFinite(raw.totalPlays) ? raw.totalPlays : 0) + 1;
+        raw.totalSeconds = (Number.isFinite(raw.totalSeconds) ? raw.totalSeconds : 0) + listened;
         const h = new Date(event.playedAt).getHours();
-        raw.hourlyDistribution[h] = (raw.hourlyDistribution[h] || 0) + 1;
+        if (h >= 0 && h < 24) raw.hourlyDistribution[h] = (raw.hourlyDistribution[h] || 0) + 1;
         const curT = raw.tracks[event.videoId] || {
           videoId: event.videoId,
           title: event.title,
@@ -1593,7 +1616,7 @@ export function installWebView2BridgeIfNeeded(): void {
           seconds: 0,
         };
         curT.plays += 1;
-        curT.seconds += event.listenedSec;
+        curT.seconds += listened;
         raw.tracks[event.videoId] = curT;
         const curA = raw.artists[event.artist] || {
           artist: event.artist,
@@ -1602,7 +1625,7 @@ export function installWebView2BridgeIfNeeded(): void {
           thumbnail: event.thumbnail,
         };
         curA.plays += 1;
-        curA.seconds += event.listenedSec;
+        curA.seconds += listened;
         raw.artists[event.artist] = curA;
         raw.recentPlays = [event, ...raw.recentPlays].slice(0, 300);
         await writeJson('stats.json', raw);
@@ -1883,6 +1906,27 @@ export function installWebView2BridgeIfNeeded(): void {
               }
             } else if (ch.items.length === 1 && translatedAll.trim()) {
               out[ch.start] = translatedAll.trim();
+            } else {
+              // Retry per-line when separator was altered by Google Translate
+              for (let k = 0; k < ch.items.length; k++) {
+                const single = ch.items[k];
+                if (!single) continue;
+                try {
+                  const sUrl =
+                    'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
+                    encodeURIComponent(targetLang) +
+                    '&dt=t&q=' +
+                    encodeURIComponent(single);
+                  const sr = await rpc<{ ok?: boolean; body?: string }>('rpc:httpFetch', { url: sUrl, timeoutMs: 8000 }, 10000);
+                  if (!sr?.ok || !sr.body) continue;
+                  const sp = JSON.parse(sr.body) as unknown[];
+                  const sSegs = Array.isArray(sp?.[0]) ? (sp[0] as unknown[]) : [];
+                  const sOut = sSegs.map((s) => (Array.isArray(s) && typeof s[0] === 'string' ? s[0] : '')).join('').trim();
+                  if (sOut) out[ch.start + k] = sOut;
+                } catch {
+                  // Keep original single line
+                }
+              }
             }
           } catch {
             // Keep original text on transient translation error

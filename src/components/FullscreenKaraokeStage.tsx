@@ -34,7 +34,24 @@ import { artistText, formatTime } from '../utils/format';
 type StageVisualMode = 'audio' | 'vinyl' | 'video';
 
 export const FullscreenKaraokeStage: React.FC = () => {
-  const { settings, updateSettings, likedIds, capabilities, setShowEqModal, showToast, t } = useApp();
+  const {
+    settings,
+    updateSettings,
+    likedIds,
+    capabilities,
+    showEqModal,
+    setShowEqModal,
+    showSettingsModal,
+    showAppearanceModal,
+    showLoginModal,
+    showNewPlaylistModal,
+    showMobileModal,
+    showCommandPalette,
+    addToPlaylistTrack,
+    contextMenu,
+    showToast,
+    t,
+  } = useApp();
   const {
     currentTrack,
     playing,
@@ -218,21 +235,38 @@ export const FullscreenKaraokeStage: React.FC = () => {
     };
   }, [stageOpen, settings.showLyricsTranslation, currentTrack?.videoId, lyrics?.lines.length]);
 
-  // Dock/undock live video slot
+  // Dock/undock live video slot — hide cleanly whenever ANY modal or popover overlays the stage
+  const stageOverlayOpen =
+    showEqModal ||
+    showSettingsModal ||
+    showAppearanceModal ||
+    showLoginModal ||
+    showNewPlaylistModal ||
+    showMobileModal ||
+    showCommandPalette ||
+    Boolean(addToPlaylistTrack) ||
+    Boolean(contextMenu) ||
+    sleepMenuOpen ||
+    !settings.onboardingDone;
+
   useEffect(() => {
     if (!window.sonora) return;
-    const shouldShowVideo = stageOpen && visualMode === 'video' && Boolean(currentTrack);
+    const shouldShowVideo = stageOpen && visualMode === 'video' && Boolean(currentTrack) && !stageOverlayOpen;
     const updateBounds = () => {
       if (!shouldShowVideo || !videoSlotRef.current) {
         void window.sonora?.player.setVideoBounds({ x: -2400, y: -2400, width: 320, height: 180, visible: false });
         return;
       }
       const r = videoSlotRef.current.getBoundingClientRect();
+      if (r.width < 100 || r.height < 60) {
+        void window.sonora?.player.setVideoBounds({ x: -2400, y: -2400, width: 320, height: 180, visible: false });
+        return;
+      }
       void window.sonora?.player.setVideoBounds({
-        x: r.left,
-        y: r.top,
-        width: r.width,
-        height: r.height,
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
         visible: true,
       });
     };
@@ -245,7 +279,7 @@ export const FullscreenKaraokeStage: React.FC = () => {
       window.removeEventListener('resize', updateBounds);
       void window.sonora?.player.setVideoBounds({ x: -2400, y: -2400, width: 320, height: 180, visible: false });
     };
-  }, [stageOpen, visualMode, currentTrack]);
+  }, [stageOpen, visualMode, currentTrack, stageOverlayOpen]);
 
   const offsetSec = currentTrack ? settings.lyricOffsets?.[currentTrack.videoId] ?? 0 : 0;
   const effectiveTime = Math.max(0, smoothTime + offsetSec);
@@ -346,15 +380,21 @@ export const FullscreenKaraokeStage: React.FC = () => {
     // Subtle footer watermark
     ctx.fillStyle = 'rgba(255,255,255,0.52)';
     ctx.font = '600 28px "Segoe UI Variable Display", sans-serif';
-    ctx.fillText('Sonora', 84, 1265);
+    ctx.fillText('Velora', 84, 1265);
 
     const pngUrl = canvas.toDataURL('image/png');
     const safeName = `${currentTrack.title.replace(/[^\p{L}\p{N}\s-]/gu, '').trim() || 'velora'}-quote.png`;
-    const res = await window.sonora?.quote.savePng(pngUrl, safeName);
-    if (res?.ok) {
-      showToast('Карточка цитаты сохранена');
-      setQuoteMode(false);
-      setSelectedQuoteIdx([]);
+    try {
+      const res = await window.sonora?.quote.savePng(pngUrl, safeName);
+      if (res?.ok) {
+        showToast('Quote card saved');
+        setQuoteMode(false);
+        setSelectedQuoteIdx([]);
+      } else if ((res as { error?: string } | undefined)?.error) {
+        showToast((res as { error?: string }).error!);
+      }
+    } catch {
+      showToast('Failed to save quote card');
     }
   };
 

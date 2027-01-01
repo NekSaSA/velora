@@ -27,8 +27,10 @@ namespace SonoraHost
         private WebView2 _ytmView;
         private WebView2 _ytVideoView;
         private WebView2 _webPlayerView;
-        private bool _webPlayerInitializing;
+        private Task _webPlayerInitTask;
+        private string _pendingWebPlayerUrl = "https://open.spotify.com";
         private readonly HashSet<string> _mappedLocalHosts = new HashSet<string>();
+        private readonly HashSet<string> _approvedLocalFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _appleReady;
         private bool _ytmReady;
         private bool _ytmConsentRequired;
@@ -88,6 +90,7 @@ namespace SonoraHost
             Controls.Add(_uiView);
 
             LoadWindowBoundsFromSettings();
+            LoadApprovedLocalFolders();
 
             Shown += async (s, e) =>
             {
@@ -110,6 +113,8 @@ namespace SonoraHost
                 try { if (_ytVideoConsentForm != null && !_ytVideoConsentForm.IsDisposed) _ytVideoConsentForm.Close(); } catch { }
                 try { if (_videoPipForm != null && !_videoPipForm.IsDisposed) _videoPipForm.Close(); } catch { }
                 _discord.Dispose();
+                _storage.Dispose();
+                if (_appIcon != null) { try { _appIcon.Dispose(); } catch { } }
             };
         }
 
@@ -166,16 +171,26 @@ namespace SonoraHost
 
                 await _uiView.EnsureCoreWebView2Async(_env);
                 var core = _uiView.CoreWebView2;
-                core.Settings.AreDefaultContextMenusEnabled = true;
+                core.Settings.AreDefaultContextMenusEnabled = !string.IsNullOrWhiteSpace(_smokeOutDir);
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = true;
                 core.Settings.IsZoomControlEnabled = false;
-                core.Settings.AreDevToolsEnabled = true;
+                core.Settings.AreDevToolsEnabled = !string.IsNullOrWhiteSpace(_smokeOutDir);
                 core.SetVirtualHostNameToFolderMapping(
                     "velora.app",
                     _wwwDir,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
+                core.NavigationStarting += (s, e) =>
+                {
+                    if (string.IsNullOrEmpty(e.Uri) ||
+                        (!e.Uri.StartsWith("https://velora.app/", StringComparison.OrdinalIgnoreCase) &&
+                         !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        e.Cancel = true;
+                        NativeWin32.OpenExternal(e.Uri);
+                    }
+                };
                 core.WebMessageReceived += OnUiWebMessage;
                 core.NewWindowRequested += (s, e) =>
                 {
@@ -537,6 +552,10 @@ namespace SonoraHost
             string id = "";
             try
             {
+                if (e.Source == null || !e.Source.StartsWith("https://velora.app/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
                 string raw = e.TryGetWebMessageAsString();
                 if (string.IsNullOrEmpty(raw)) return;
                 var msg = _json.Deserialize<Dictionary<string, object>>(raw);
@@ -608,9 +627,18 @@ namespace SonoraHost
                 case "dialog:saveText":
                     return _storage.SaveTextFile(this, GetStr(p, "content"), GetStr(p, "suggestedName"), GetStr(p, "filter"));
                 case "dialog:pickMusicFolder":
-                    return _storage.PickMusicFolder(this);
+                    var pickRes = _storage.PickMusicFolder(this);
+                    if (GetBool(pickRes, "ok"))
+                    {
+                        string picked = GetStr(pickRes, "path");
+                        if (!string.IsNullOrWhiteSpace(picked))
+                        {
+                            try { _approvedLocalFolders.Add(Path.GetFullPath(picked).TrimEnd('\\', '/')); } catch { }
+                        }
+                    }
+                    return pickRes;
                 case "local:scanFolders":
-                    return ScanAndMapLocalFolders(p);
+                    return await ScanAndMapLocalFoldersAsync(p);
 
                 // Docked DRM Web Players (Spotify / Deezer)
                 case "webplayer:open":
@@ -678,7 +706,14 @@ namespace SonoraHost
                     await EnsureYtmEngineAsync();
                     if (_ytmView != null && _ytmView.CoreWebView2 != null)
                     {
-                        _ytmView.CoreWebView2.Navigate(GetStr(p, "url", "https://music.youtube.com"));
+                        string targetUrl = GetStr(p, "url", "https://music.youtube.com");
+                        Uri navUri;
+                        if (Uri.TryCreate(targetUrl, UriKind.Absolute, out navUri) &&
+                            navUri.Scheme == "https" &&
+                            string.Equals(navUri.Host, "music.youtube.com", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _ytmView.CoreWebView2.Navigate(navUri.ToString());
+                        }
                     }
                     return true;
 
@@ -759,10 +794,16 @@ namespace SonoraHost
                         try
                         {
                             var cm = _appleView.CoreWebView2.CookieManager;
-                            var musicCookies = await cm.GetCookiesAsync("https://music.apple.com");
-                            foreach (var c in musicCookies) cm.DeleteCookie(c);
-                            var appleCookies = await cm.GetCookiesAsync("https://apple.com");
-                            foreach (var c in appleCookies) cm.DeleteCookie(c);
+                            string[] appleDomains = new[] { "https://music.apple.com", "https://apple.com", "https://idmsa.apple.com", "https://buy.music.apple.com" };
+                            foreach (var d in appleDomains)
+                            {
+                                try
+                                {
+                                    var listC = await cm.GetCookiesAsync(d);
+                                    foreach (var c in listC) cm.DeleteCookie(c);
+                                }
+                                catch { }
+                            }
                         }
                         catch { }
                         _appleView.CoreWebView2.Navigate("https://music.apple.com/" + _appleStorefront);
@@ -791,12 +832,16 @@ namespace SonoraHost
                         try
                         {
                             var cm = _ytmView.CoreWebView2.CookieManager;
-                            var cookies = await cm.GetCookiesAsync("https://music.youtube.com");
-                            foreach (var c in cookies) cm.DeleteCookie(c);
-                            var ytCookies = await cm.GetCookiesAsync("https://www.youtube.com");
-                            foreach (var c in ytCookies) cm.DeleteCookie(c);
-                            var gCookies = await cm.GetCookiesAsync("https://google.com");
-                            foreach (var c in gCookies) cm.DeleteCookie(c);
+                            string[] gDomains = new[] { "https://music.youtube.com", "https://www.youtube.com", "https://youtube.com", "https://accounts.google.com", "https://google.com" };
+                            foreach (var d in gDomains)
+                            {
+                                try
+                                {
+                                    var listC = await cm.GetCookiesAsync(d);
+                                    foreach (var c in listC) cm.DeleteCookie(c);
+                                }
+                                catch { }
+                            }
                         }
                         catch { }
                         _ytmReady = false;
@@ -817,13 +862,23 @@ namespace SonoraHost
                     }
                     return true;
 
-                // Verification / Screenshot capture (only invoked by explicit test harness or UI)
+                // Verification / Screenshot capture (strictly gated to smoke-test runs)
                 case "app:capturePreview":
+                    if (string.IsNullOrWhiteSpace(_smokeOutDir))
+                    {
+                        throw new UnauthorizedAccessException("Preview capture is only available during smoke tests");
+                    }
                     string outPath = GetStr(p, "path");
                     if (!string.IsNullOrEmpty(outPath))
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(outPath));
-                        using (var fs = File.Create(outPath))
+                        string smokePrefix = Path.GetFullPath(_smokeOutDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                        string fullOut = Path.GetFullPath(outPath);
+                        if (!fullOut.StartsWith(smokePrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new UnauthorizedAccessException("Preview capture path must reside inside smoke output directory");
+                        }
+                        Directory.CreateDirectory(Path.GetDirectoryName(fullOut));
+                        using (var fs = File.Create(fullOut))
                         {
                             await _uiView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, fs);
                         }
@@ -892,7 +947,8 @@ namespace SonoraHost
                 core.NavigationCompleted += async (s, e) =>
                 {
                     _appleReady = true;
-                    if (!string.IsNullOrEmpty(_appleBootScript))
+                    if (!string.IsNullOrEmpty(_appleBootScript) &&
+                        (core.Source ?? "").StartsWith("https://music.apple.com", StringComparison.OrdinalIgnoreCase))
                     {
                         try { await core.ExecuteScriptAsync(_appleBootScript); } catch { }
                     }
@@ -1010,6 +1066,20 @@ namespace SonoraHost
         {
             try
             {
+                var senderCore = sender as CoreWebView2;
+                if (senderCore == null) return;
+                string srcUri = e.Source ?? "";
+                bool isAppleSender = _appleView != null && _appleView.CoreWebView2 == senderCore;
+                bool isYtmSender = _ytmView != null && _ytmView.CoreWebView2 == senderCore;
+                bool isYtVideoSender = _ytVideoView != null && _ytVideoView.CoreWebView2 == senderCore;
+                if (!isAppleSender && !isYtmSender && !isYtVideoSender) return;
+
+                bool originOk =
+                    (isAppleSender && srcUri.StartsWith("https://music.apple.com", StringComparison.OrdinalIgnoreCase)) ||
+                    (isYtmSender && srcUri.StartsWith("https://music.youtube.com", StringComparison.OrdinalIgnoreCase)) ||
+                    (isYtVideoSender && srcUri.StartsWith("https://www.youtube.com", StringComparison.OrdinalIgnoreCase));
+                if (!originOk) return;
+
                 string raw = e.TryGetWebMessageAsString();
                 if (string.IsNullOrEmpty(raw)) return;
                 var msg = _json.Deserialize<Dictionary<string, object>>(raw);
@@ -1039,7 +1109,7 @@ namespace SonoraHost
                 string ev = GetStr(msg, "event");
                 object payload = msg.ContainsKey("payload") ? msg["payload"] : null;
 
-                if (source == "apple-engine")
+                if (source == "apple-engine" && isAppleSender)
                 {
                     if (ev == "tick") PushUiEvent("engine:tick", payload);
                     else if (ev == "ended") PushUiEvent("engine:ended", payload);
@@ -1057,7 +1127,7 @@ namespace SonoraHost
                         }
                     }
                 }
-                else if (source == "ytvideo-engine")
+                else if (source == "ytvideo-engine" && isYtVideoSender)
                 {
                     if (ev == "tick") PushUiEvent("ytvideo:tick", payload);
                     else if (ev == "ended") PushUiEvent("ytvideo:ended", payload);
@@ -1094,7 +1164,7 @@ namespace SonoraHost
                         }
                     }
                 }
-                else if (source == "ytm-engine")
+                else if (source == "ytm-engine" && isYtmSender)
                 {
                     if (ev == "tick") PushUiEvent("engine:tick", payload);
                     else if (ev == "ended") PushUiEvent("engine:ended", payload);
@@ -1141,7 +1211,15 @@ namespace SonoraHost
                 "  }" +
                 "})();";
 
-            await view.CoreWebView2.ExecuteScriptAsync(wrapped);
+            try
+            {
+                await view.CoreWebView2.ExecuteScriptAsync(wrapped);
+            }
+            catch
+            {
+                lock (_evalLock) { _evalWaiters.Remove(reqId); }
+                throw;
+            }
 
             var delayTask = Task.Delay(timeoutMs > 0 ? timeoutMs : 20000);
             var finished = await Task.WhenAny(tcs.Task, delayTask);
@@ -1483,7 +1561,35 @@ namespace SonoraHost
             return true;
         }
 
-        private List<Dictionary<string, object>> ScanAndMapLocalFolders(Dictionary<string, object> p)
+        private void LoadApprovedLocalFolders()
+        {
+            try
+            {
+                string raw = _storage.ReadJsonRaw("settings.json", "{}");
+                var dict = _json.Deserialize<Dictionary<string, object>>(raw);
+                if (dict != null && dict.ContainsKey("localFolders"))
+                {
+                    var arr = dict["localFolders"] as System.Collections.ArrayList;
+                    if (arr != null)
+                    {
+                        foreach (var item in arr)
+                        {
+                            if (item != null)
+                            {
+                                string s = item.ToString();
+                                if (!string.IsNullOrWhiteSpace(s) && Directory.Exists(s))
+                                {
+                                    _approvedLocalFolders.Add(Path.GetFullPath(s).TrimEnd('\\', '/'));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private async Task<List<Dictionary<string, object>>> ScanAndMapLocalFoldersAsync(Dictionary<string, object> p)
         {
             var list = new List<string>();
             var arr = p.ContainsKey("folders") ? p["folders"] as System.Collections.ArrayList : null;
@@ -1494,31 +1600,59 @@ namespace SonoraHost
                     if (item != null)
                     {
                         string path = item.ToString();
-                        if (!string.IsNullOrWhiteSpace(path)) list.Add(path);
+                        if (!string.IsNullOrWhiteSpace(path))
+                        {
+                            try
+                            {
+                                string full = Path.GetFullPath(path).TrimEnd('\\', '/');
+                                if (_approvedLocalFolders.Contains(full) && Directory.Exists(full))
+                                {
+                                    list.Add(full);
+                                }
+                            }
+                            catch { }
+                        }
                     }
                 }
             }
             if (_uiView != null && _uiView.CoreWebView2 != null)
             {
+                foreach (var oldHost in _mappedLocalHosts)
+                {
+                    try { _uiView.CoreWebView2.ClearVirtualHostNameToFolderMapping(oldHost); } catch { }
+                }
+                _mappedLocalHosts.Clear();
+
                 for (int i = 0; i < list.Count; i++)
                 {
                     string host = "local" + i + ".velora.app";
-                    if (Directory.Exists(list[i]))
+                    try
                     {
-                        try
-                        {
-                            _uiView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                                host,
-                                list[i],
-                                CoreWebView2HostResourceAccessKind.Allow
-                            );
-                            _mappedLocalHosts.Add(host);
-                        }
-                        catch { }
+                        _uiView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                            host,
+                            list[i],
+                            CoreWebView2HostResourceAccessKind.Allow
+                        );
+                        _mappedLocalHosts.Add(host);
                     }
+                    catch { }
                 }
             }
-            return _storage.ScanMusicFolders(list);
+            return await Task.Run(() => _storage.ScanMusicFolders(list));
+        }
+
+        private static bool IsAllowedWebPlayerUri(string uriStr)
+        {
+            Uri u;
+            if (!Uri.TryCreate(uriStr, UriKind.Absolute, out u)) return false;
+            if (u.Scheme != "https") return false;
+            string h = u.Host.ToLowerInvariant();
+            return h.EndsWith(".spotify.com") || h == "spotify.com" ||
+                   h.EndsWith(".scdn.co") ||
+                   h.EndsWith(".deezer.com") || h == "deezer.com" ||
+                   h.EndsWith(".dzcdn.net") ||
+                   h.EndsWith(".google.com") || h.EndsWith(".apple.com") ||
+                   h.EndsWith(".facebook.com");
         }
 
         private async Task EnsureWebPlayerAsync(string service)
@@ -1526,49 +1660,89 @@ namespace SonoraHost
             string url = string.Equals(service, "deezer", StringComparison.OrdinalIgnoreCase)
                 ? "https://www.deezer.com"
                 : "https://open.spotify.com";
+            _pendingWebPlayerUrl = url;
 
-            if (_webPlayerView == null || _webPlayerView.CoreWebView2 == null)
-            {
-                if (_webPlayerInitializing)
-                {
-                    int w = 0;
-                    while (_webPlayerInitializing && w < 8000) { await Task.Delay(100); w += 100; }
-                    if (_webPlayerView != null && _webPlayerView.CoreWebView2 != null)
-                        _webPlayerView.CoreWebView2.Navigate(url);
-                    return;
-                }
-                _webPlayerInitializing = true;
-                try
-                {
-                    _webPlayerView = new WebView2
-                    {
-                        Size = new Size(480, 320),
-                        Location = new Point(0, 0),
-                        Visible = true,
-                        DefaultBackgroundColor = Color.FromArgb(14, 14, 18),
-                    };
-                    Controls.Add(_webPlayerView);
-                    _webPlayerView.SendToBack();
-                    _uiView.BringToFront();
-                    await _webPlayerView.EnsureCoreWebView2Async(_env);
-                    var core = _webPlayerView.CoreWebView2;
-                    core.Settings.AreDefaultContextMenusEnabled = true;
-                    core.Settings.IsStatusBarEnabled = false;
-                    core.IsMuted = false;
-                    core.Navigate(url);
-                }
-                finally
-                {
-                    _webPlayerInitializing = false;
-                }
-            }
-            else
+            if (_webPlayerView != null && _webPlayerView.CoreWebView2 != null)
             {
                 string cur = _webPlayerView.CoreWebView2.Source ?? "";
                 if (!cur.StartsWith(url, StringComparison.OrdinalIgnoreCase))
                 {
                     _webPlayerView.CoreWebView2.Navigate(url);
                 }
+                return;
+            }
+
+            if (_webPlayerInitTask == null)
+            {
+                _webPlayerInitTask = InitWebPlayerCoreAsync();
+            }
+            await _webPlayerInitTask;
+            if (_webPlayerView != null && _webPlayerView.CoreWebView2 != null)
+            {
+                string cur = _webPlayerView.CoreWebView2.Source ?? "";
+                if (!cur.StartsWith(_pendingWebPlayerUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    _webPlayerView.CoreWebView2.Navigate(_pendingWebPlayerUrl);
+                }
+            }
+        }
+
+        private async Task InitWebPlayerCoreAsync()
+        {
+            try
+            {
+                _webPlayerView = new WebView2
+                {
+                    Size = new Size(480, 320),
+                    Location = new Point(0, 0),
+                    Visible = true,
+                    DefaultBackgroundColor = Color.FromArgb(14, 14, 18),
+                };
+                Controls.Add(_webPlayerView);
+                _webPlayerView.SendToBack();
+                _uiView.BringToFront();
+                await _webPlayerView.EnsureCoreWebView2Async(_env);
+                var core = _webPlayerView.CoreWebView2;
+                core.Settings.AreDefaultContextMenusEnabled = true;
+                core.Settings.IsStatusBarEnabled = false;
+                core.IsMuted = false;
+                core.NavigationStarting += (s, e) =>
+                {
+                    if (!string.IsNullOrEmpty(e.Uri) && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) && !IsAllowedWebPlayerUri(e.Uri))
+                    {
+                        e.Cancel = true;
+                    }
+                };
+                core.NewWindowRequested += (s, e) =>
+                {
+                    e.Handled = true;
+                    if (IsAllowedWebPlayerUri(e.Uri))
+                    {
+                        core.Navigate(e.Uri);
+                    }
+                    else
+                    {
+                        NativeWin32.OpenExternal(e.Uri);
+                    }
+                };
+                core.Navigate(_pendingWebPlayerUrl);
+            }
+            catch
+            {
+                try
+                {
+                    if (_webPlayerView != null)
+                    {
+                        Controls.Remove(_webPlayerView);
+                        _webPlayerView.Dispose();
+                    }
+                }
+                catch { }
+                _webPlayerView = null;
+            }
+            finally
+            {
+                _webPlayerInitTask = null;
             }
         }
 
@@ -1671,6 +1845,13 @@ namespace SonoraHost
                     name.StartsWith("__Secure-3P", StringComparison.Ordinal) ||
                     name.StartsWith("__Host-3P", StringComparison.Ordinal);
                 string domain = isHostPrefixed ? "music.youtube.com" : GetStr(c, "domain", ".youtube.com");
+                string dl = (domain ?? "").ToLowerInvariant();
+                bool domainAllowed =
+                    dl == ".youtube.com" || dl == "music.youtube.com" || dl == "www.youtube.com" ||
+                    dl == "youtube.com" || dl == ".google.com" || dl == "google.com";
+                if (!domainAllowed) { skipped.Add(name); continue; }
+
+                bool needsJsRead = isAuthCookie;
                 var sameSite = is3pCookie
                     ? CoreWebView2CookieSameSiteKind.None
                     : CoreWebView2CookieSameSiteKind.Lax;
@@ -1678,7 +1859,7 @@ namespace SonoraHost
                 {
                     var cookie = cm.CreateCookie(name, val, domain, "/");
                     cookie.IsSecure = true;
-                    cookie.IsHttpOnly = false;
+                    cookie.IsHttpOnly = !needsJsRead;
                     cookie.SameSite = sameSite;
                     cookie.Expires = expiry;
                     cm.AddOrUpdateCookie(cookie);

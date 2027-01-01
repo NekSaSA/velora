@@ -28,6 +28,9 @@
 
   --hairline: rgba(255, 255, 255, 0.08);
   --hairline-strong: rgba(255, 255, 255, 0.14);
+  --border-subtle: var(--hairline);
+  --border-strong: var(--hairline-strong);
+  --bg-hover: var(--bg-surface-hover);
 
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
@@ -89,6 +92,9 @@
   --bg-modal: #111114;
   --hairline: rgba(255, 255, 255, 0.08);
   --hairline-strong: rgba(255, 255, 255, 0.14);
+  --border-subtle: var(--hairline);
+  --border-strong: var(--hairline-strong);
+  --bg-hover: var(--bg-surface-hover);
 }
 
 /* Authentic Spotify Desktop Skin */

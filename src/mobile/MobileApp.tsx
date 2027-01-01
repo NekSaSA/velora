@@ -321,7 +321,7 @@ export const MobileApp: React.FC = () => {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: currentTrack.title,
           artist: artistText(currentTrack.artists),
-          album: currentTrack.album?.name || 'Sonora',
+          album: currentTrack.album?.name || 'Velora',
           artwork: currentTrack.thumbnail
             ? [{ src: currentTrack.thumbnail, sizes: '544x544', type: 'image/jpeg' }]
             : [],
@@ -987,7 +987,7 @@ export const MobileApp: React.FC = () => {
             </div>
             {!home?.authenticated && (
               <div className="ios-empty">
-                Подключите аккаунт YouTube Music в десктопном приложении Sonora — медиатека сразу появится и на iPhone.
+                Подключите аккаунт YouTube Music в десктопном Velora desktop — медиатека сразу появится и на iPhone.
               </div>
             )}
           </>

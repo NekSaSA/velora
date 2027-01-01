@@ -16,6 +16,7 @@ namespace SonoraHost
         private readonly Size _originalSize;
         private readonly List<Form> _popups = new List<Form>();
         private readonly EventHandler<CoreWebView2NewWindowRequestedEventArgs> _newWinHandler;
+        private readonly Font _hintFont;
         private bool _restored;
 
         public AppleLoginForm(
@@ -41,17 +42,18 @@ namespace SonoraHost
             ForeColor = Color.White;
             if (appIcon != null) Icon = appIcon;
 
+            _hintFont = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             var hint = new Label
             {
                 Text = string.IsNullOrEmpty(hintText)
-                    ? "Войдите через Apple ID прямо ниже — после успешного входа это окно закроется автоматически."
+                    ? "Sign in below — this window closes automatically once signed in."
                     : hintText,
                 Dock = DockStyle.Top,
                 Height = 36,
                 TextAlign = ContentAlignment.MiddleCenter,
                 BackColor = Color.FromArgb(26, 26, 32),
                 ForeColor = Color.FromArgb(220, 220, 228),
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+                Font = _hintFont,
             };
             Controls.Add(hint);
 
@@ -73,13 +75,21 @@ namespace SonoraHost
 
         private async void OnNewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
-            // Keep Apple ID / 2FA OAuth popup inside a child WebView2 sharing the SAME environment
+            Uri target;
+            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out target) ||
+                (target.Scheme != "https" && target.Scheme != "about"))
+            {
+                e.Handled = true;
+                return;
+            }
+            // Keep OAuth / 2FA popup inside a child WebView2 sharing the SAME environment
             var deferral = e.GetDeferral();
+            Form popupForm = null;
             try
             {
-                var popupForm = new Form
+                popupForm = new Form
                 {
-                    Text = "Apple ID — Подтверждение входа",
+                    Text = Text,
                     Size = new Size(560, 680),
                     StartPosition = FormStartPosition.CenterParent,
                     BackColor = Color.FromArgb(20, 20, 24),
@@ -95,19 +105,31 @@ namespace SonoraHost
 
                 popupForm.Shown += (s, ev) => NativeWin32.ApplyDarkFrame(popupForm.Handle, true);
                 popupForm.FormClosed += (s, ev) => _popups.Remove(popupForm);
-                popupForm.Show(this);
 
                 await popupWv.EnsureCoreWebView2Async(_env);
+                if (IsDisposed || _restored || popupForm.IsDisposed)
+                {
+                    popupForm.Dispose();
+                    e.Handled = true;
+                    return;
+                }
+                popupWv.CoreWebView2.NewWindowRequested += (s, ev) =>
+                {
+                    ev.Handled = true;
+                    NativeWin32.OpenExternal(ev.Uri);
+                };
                 popupWv.CoreWebView2.WindowCloseRequested += (s, ev) =>
                 {
                     if (!popupForm.IsDisposed) popupForm.Close();
                 };
+                popupForm.Show(this);
                 e.NewWindow = popupWv.CoreWebView2;
                 e.Handled = true;
             }
             catch
             {
-                e.Handled = false;
+                if (popupForm != null && !popupForm.IsDisposed) try { popupForm.Dispose(); } catch { }
+                e.Handled = true;
             }
             finally
             {
@@ -140,14 +162,15 @@ namespace SonoraHost
                 if (_originalParent != null && !_originalParent.IsDisposed && !_appleWebView.IsDisposed)
                 {
                     _appleWebView.Dock = DockStyle.None;
-                    _appleWebView.Location = new Point(0, 0);
-                    _appleWebView.Size = new Size(480, 320);
+                    _appleWebView.Location = _originalLocation;
+                    _appleWebView.Size = _originalSize.Width > 0 && _originalSize.Height > 0 ? _originalSize : new Size(480, 320);
                     _appleWebView.Visible = true;
                     _originalParent.Controls.Add(_appleWebView);
                     _appleWebView.SendToBack();
                 }
             }
             catch { }
+            try { _hintFont.Dispose(); } catch { }
         }
     }
 }

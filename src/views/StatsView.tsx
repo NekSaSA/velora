@@ -49,47 +49,47 @@ export const StatsView: React.FC = () => {
       ctx.fillRect(x, 256, 286, 148);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '700 44px "Segoe UI Variable Display", "Segoe UI", sans-serif';
-      ctx.fillText(k.val, x + 28, 326);
+      ctx.fillText(k.val, x + 28, 326, 232);
       ctx.fillStyle = 'rgba(255,255,255,0.58)';
       ctx.font = '500 22px "Segoe UI", sans-serif';
-      ctx.fillText(k.label, x + 28, 368);
+      ctx.fillText(k.label, x + 28, 368, 232);
     });
 
     // Top 5 Tracks
     ctx.fillStyle = '#FA243C';
     ctx.font = '600 24px "Segoe UI", sans-serif';
     ctx.fillText('Top tracks', 84, 488);
-    stats.topTracks.slice(0, 5).forEach((tr, i) => {
+    (stats.topTracks || []).slice(0, 5).forEach((tr, i) => {
       const y = 550 + i * 74;
       ctx.fillStyle = 'rgba(255,255,255,0.45)';
       ctx.font = '600 28px "Segoe UI", sans-serif';
       ctx.fillText(String(i + 1), 84, y);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '600 30px "Segoe UI", sans-serif';
-      ctx.fillText(tr.title.slice(0, 38), 132, y);
+      ctx.fillText(String(tr.title || 'Untitled').slice(0, 40), 132, y, 760);
       ctx.fillStyle = 'rgba(255,255,255,0.58)';
       ctx.font = '400 22px "Segoe UI", sans-serif';
-      ctx.fillText(tr.artist.slice(0, 44), 132, y + 30);
+      ctx.fillText(String(tr.artist || '').slice(0, 48), 132, y + 30, 760);
       ctx.fillStyle = 'rgba(255,255,255,0.72)';
       ctx.font = '600 24px "Segoe UI", sans-serif';
-      ctx.fillText(`${tr.plays}x`, 940, y);
+      ctx.fillText(`${tr.plays || 0}x`, 930, y, 90);
     });
 
     // Top 5 Artists
     ctx.fillStyle = '#FA243C';
     ctx.font = '600 24px "Segoe UI", sans-serif';
     ctx.fillText('Top artists', 84, 962);
-    stats.topArtists.slice(0, 5).forEach((ar, i) => {
+    (stats.topArtists || []).slice(0, 5).forEach((ar, i) => {
       const y = 1020 + i * 54;
       ctx.fillStyle = 'rgba(255,255,255,0.45)';
       ctx.font = '600 26px "Segoe UI", sans-serif';
       ctx.fillText(String(i + 1), 84, y);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '600 28px "Segoe UI", sans-serif';
-      ctx.fillText(ar.artist.slice(0, 36), 132, y);
+      ctx.fillText(String(ar.artist || 'Unknown Artist').slice(0, 38), 132, y, 680);
       ctx.fillStyle = 'rgba(255,255,255,0.58)';
       ctx.font = '500 22px "Segoe UI", sans-serif';
-      ctx.fillText(formatListeningDuration(ar.seconds), 840, y);
+      ctx.fillText(formatListeningDuration(ar.seconds || 0), 832, y, 180);
     });
 
     ctx.fillStyle = 'rgba(255,255,255,0.38)';
@@ -97,8 +97,13 @@ export const StatsView: React.FC = () => {
     ctx.fillText('Made locally with Velora · Zero telemetry', 84, 1296);
 
     const dataUrl = canvas.toDataURL('image/png');
-    const res = await window.sonora?.quote.savePng(dataUrl, 'velora-wrapped.png');
-    if (res?.ok) showToast('Wrapped card saved');
+    try {
+      const res = await window.sonora?.quote.savePng(dataUrl, 'velora-wrapped.png');
+      if (res?.ok) showToast('Wrapped card saved');
+      else if ((res as { error?: string } | undefined)?.error) showToast((res as { error?: string }).error!);
+    } catch {
+      showToast('Failed to export Wrapped card');
+    }
   };
 
   const load = async () => {

@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 import {
   buildSubsonicUrl,
+  isSafeHttpUrl,
   parseSubsonicAlbums,
   parseSubsonicPlaylists,
   parseSubsonicSongs,
@@ -71,9 +72,14 @@ export const NavidromeView: React.FC = () => {
   }, [fetchSubsonic, showToast]);
 
   useEffect(() => {
-    if (savedCfg?.url && savedCfg?.username && tab !== 'search') {
-      void loadTab(tab, savedCfg);
+    setSelectedHeading(null);
+    if (!savedCfg?.url || !savedCfg?.username) return;
+    if (tab === 'search') {
+      setSongs([]);
+      setAlbums([]);
+      return;
     }
+    void loadTab(tab, savedCfg);
   }, [savedCfg?.url, savedCfg?.username, tab, loadTab]);
 
   const handleConnect = async (e: React.FormEvent) => {
@@ -82,6 +88,13 @@ export const NavidromeView: React.FC = () => {
     if (!cleanUrl || !username.trim()) {
       showToast('Enter server URL and username');
       return;
+    }
+    if (!isSafeHttpUrl(cleanUrl)) {
+      showToast('Server URL must start with https:// or http://');
+      return;
+    }
+    if (cleanUrl.toLowerCase().startsWith('http://')) {
+      showToast('Warning: HTTP sends credentials without TLS encryption');
     }
     setConnecting(true);
     const cfg: SubsonicConfig = { url: cleanUrl, username: username.trim(), password };
@@ -246,6 +259,9 @@ export const NavidromeView: React.FC = () => {
       {loading ? (
         <div className="empty-state"><p>Loading from server…</p></div>
       ) : (tab === 'albums' && !selectedHeading) ? (
+        albums.length === 0 ? (
+          <div className="empty-state"><p>No albums found on server.</p></div>
+        ) : (
         <div className="grid-cards">
           {albums.map((alb) => (
             <button key={alb.browseId} type="button" className="card" onClick={() => void openAlbum(alb)}>
@@ -257,7 +273,11 @@ export const NavidromeView: React.FC = () => {
             </button>
           ))}
         </div>
+        )
       ) : (tab === 'playlists' && !selectedHeading) ? (
+        playlists.length === 0 ? (
+          <div className="empty-state"><p>No playlists found on server.</p></div>
+        ) : (
         <div className="grid-cards">
           {playlists.map((pl) => (
             <button key={pl.browseId} type="button" className="card" onClick={() => void openPlaylist(pl)}>
@@ -268,6 +288,11 @@ export const NavidromeView: React.FC = () => {
               <div className="card-sub">{pl.subtitle || 'Playlist'}</div>
             </button>
           ))}
+        </div>
+        )
+      ) : songs.length === 0 ? (
+        <div className="empty-state">
+          <p>{tab === 'search' ? 'Search your Navidrome library above.' : 'No tracks found.'}</p>
         </div>
       ) : (
         <>

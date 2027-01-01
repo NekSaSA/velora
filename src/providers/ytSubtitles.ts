@@ -10,11 +10,11 @@ export function decodeHtmlEntities(str: string): string {
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
       const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
     })
     .replace(/&#(\d+);/g, (_, dec) => {
       const cp = parseInt(dec, 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
     });
 }
 

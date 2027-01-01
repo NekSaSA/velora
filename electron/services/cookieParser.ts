@@ -119,22 +119,25 @@ function extractCurlCookieHeaders(text: string): string[] {
 function parseCookiePairs(cookieHeader: string): Record<string, string> {
   const cookies: Record<string, string> = {};
   const cleaned = cookieHeader.trim().replace(/^cookie\s*:\s*/i, '');
+  let count = 0;
   for (const part of cleaned.split(/;\s*/)) {
+    if (count >= 200) break;
     const trimmed = part.trim();
     if (!trimmed) continue;
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx <= 0) continue;
     const name = trimmed.slice(0, eqIdx).trim();
-    const value = trimmed.slice(eqIdx + 1).trim();
+    const value = trimmed.slice(eqIdx + 1).replace(/[\r\n]+/g, '').trim();
     // Skip obviously invalid cookie names (e.g., fragments of curl flags or JSON syntax)
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) continue;
     cookies[name] = value;
+    count++;
   }
   return cookies;
 }
 
 function extractCookieHeaderString(rawInput: string): string {
-  const trimmed = rawInput.trim();
+  const trimmed = rawInput.slice(0, 262144).trim();
   if (!trimmed) return '';
 
   const isCurl = /^\s*curl\s+/i.test(trimmed);

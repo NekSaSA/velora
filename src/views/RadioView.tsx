@@ -15,14 +15,25 @@ interface RadioBrowserStation {
   bitrate?: number;
 }
 
+function isSafeHttpUrl(raw: string | undefined): string {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 export const RadioView: React.FC = () => {
   const { provider, libraryRevision, showToast, t } = useApp();
-  const { startMoodMix, playTrack } = usePlayer();
+  const { startMoodMix, playTrack, currentTrack, playing } = usePlayer();
   const [stations, setStations] = useState<RadioStation[]>([]);
   const [loading, setLoading] = useState(true);
   const [failedArtIds, setFailedArtIds] = useState<Set<string>>(() => new Set());
   const [globalStations, setGlobalStations] = useState<RadioBrowserStation[]>([]);
   const [globalLoading, setGlobalLoading] = useState(false);
+  const [globalError, setGlobalError] = useState('');
   const [globalQuery, setGlobalQuery] = useState('');
 
   const loadStations = async () => {
@@ -50,6 +61,7 @@ export const RadioView: React.FC = () => {
     const fetcher = window.sonora?.httpFetch;
     if (!fetcher) return;
     setGlobalLoading(true);
+    setGlobalError('');
     try {
       const q = (query || '').trim();
       const url = q
@@ -60,9 +72,17 @@ export const RadioView: React.FC = () => {
       const res = await fetcher(url, 8000);
       if (res.ok && res.body) {
         const parsed = JSON.parse(res.body) as RadioBrowserStation[];
-        setGlobalStations(Array.isArray(parsed) ? parsed.filter((s) => s.url_resolved || s.url) : []);
+        setGlobalStations(
+          Array.isArray(parsed)
+            ? parsed.filter((s) => Boolean(isSafeHttpUrl(s.url_resolved || s.url)))
+            : []
+        );
+      } else {
+        setGlobalError(`Radio directory error (HTTP ${res.status || 'network'})`);
+        setGlobalStations([]);
       }
     } catch {
+      setGlobalError('Could not reach Radio Browser directory');
       setGlobalStations([]);
     } finally {
       setGlobalLoading(false);
@@ -90,14 +110,19 @@ export const RadioView: React.FC = () => {
   };
 
   const handlePlayGlobal = (st: RadioBrowserStation) => {
+    const streamUrl = isSafeHttpUrl(st.url_resolved || st.url);
+    if (!streamUrl) {
+      showToast('Invalid radio stream URL');
+      return;
+    }
     const track: Track = {
       videoId: `radio-${st.stationuuid}`,
       title: st.name || 'Internet Radio',
       artists: [{ name: st.country || st.tags || 'Internet Radio' }],
       durationSec: 0,
       durationText: 'LIVE',
-      thumbnail: st.favicon || '',
-      streamUrl: st.url_resolved || st.url,
+      thumbnail: isSafeHttpUrl(st.favicon),
+      streamUrl,
       source: 'radio',
     };
     void playTrack(track);
@@ -207,21 +232,27 @@ export const RadioView: React.FC = () => {
                 <div key={k} className="skeleton" style={{ aspectRatio: '16/10' }} />
               ))}
             </div>
+          ) : globalError ? (
+            <p style={{ color: 'var(--text-tertiary)' }}>{globalError}</p>
           ) : globalStations.length === 0 ? (
             <p style={{ color: 'var(--text-tertiary)' }}>No internet radio stations matched your search.</p>
           ) : (
             <div className="radio-grid">
-              {globalStations.map((st) => (
+              {globalStations.map((st) => {
+                const isLiveNow = currentTrack?.videoId === `radio-${st.stationuuid}` && playing;
+                const safeFav = isSafeHttpUrl(st.favicon);
+                return (
                 <button
                   key={st.stationuuid}
                   type="button"
                   className="radio-card"
+                  style={isLiveNow ? { outline: '2px solid var(--player-accent, var(--crimson))' } : undefined}
                   onClick={() => handlePlayGlobal(st)}
                 >
                   <div className="radio-art">
-                    {st.favicon && !failedArtIds.has(st.stationuuid) ? (
+                    {safeFav && !failedArtIds.has(st.stationuuid) ? (
                       <img
-                        src={st.favicon}
+                        src={safeFav}
                         alt={st.name}
                         onError={() =>
                           setFailedArtIds((prev) => {
@@ -243,11 +274,12 @@ export const RadioView: React.FC = () => {
                   <div className="radio-meta">
                     <div className="radio-title">{st.name}</div>
                     <div className="radio-sub">
-                      {st.country || 'Global'}{st.bitrate ? ` · ${st.bitrate} kbps` : ''}
+                      {isLiveNow ? 'Playing live' : (st.country || 'Global')}{st.bitrate ? ` · ${st.bitrate} kbps` : ''}
                     </div>
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

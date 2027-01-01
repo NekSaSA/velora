@@ -31,6 +31,13 @@ export const SearchView: React.FC<{ initialQuery?: string }> = ({ initialQuery =
     inputRef.current?.focus();
   }, []);
 
+  useEffect(() => {
+    if (initialQuery && initialQuery.trim()) {
+      setQuery(initialQuery);
+      void runSearch(initialQuery, tab);
+    }
+  }, [initialQuery]);
+
   const runSearch = async (q: string, activeTab: SearchTab = tab) => {
     const trimmed = q.trim();
     if (!trimmed || !window.sonora) return;

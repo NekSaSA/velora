@@ -54,14 +54,25 @@ export const CommandPalette: React.FC = () => {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (showCommandPalette) {
+      prevFocusRef.current = document.activeElement as HTMLElement | null;
       setQuery('');
       setActiveIdx(0);
       window.setTimeout(() => inputRef.current?.focus(), 20);
+    } else if (prevFocusRef.current) {
+      try { prevFocusRef.current.focus(); } catch { }
+      prevFocusRef.current = null;
     }
   }, [showCommandPalette]);
+
+  useEffect(() => {
+    if (!showCommandPalette) return;
+    itemRefs.current[activeIdx]?.scrollIntoView({ block: 'nearest' });
+  }, [activeIdx, showCommandPalette]);
 
   const close = () => setShowCommandPalette(false);
 
@@ -168,10 +179,10 @@ export const CommandPalette: React.FC = () => {
     if (window.sonora?.runtime === 'webview2') {
       extras.push({
         id: 'search-yt',
-        label: `Open YouTube`,
+        label: `Search YouTube for "${query.trim()}"`,
         group: t('nav.search'),
         icon: <Tv size={16} />,
-        run: () => navigate({ page: 'youtube', tab: 'home' }),
+        run: () => navigate({ page: 'youtube', tab: 'home', query: query.trim() }),
       });
     }
     return [...matches, ...extras];
@@ -236,6 +247,7 @@ export const CommandPalette: React.FC = () => {
             filtered.map((item, idx) => (
               <button
                 key={item.id}
+                ref={(el) => { itemRefs.current[idx] = el; }}
                 type="button"
                 className={`cmd-item ${idx === activeIdx ? 'active' : ''}`}
                 onMouseEnter={() => setActiveIdx(idx)}

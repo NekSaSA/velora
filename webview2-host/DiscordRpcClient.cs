@@ -53,7 +53,8 @@ namespace SonoraHost
                         }
                     };
 
-                    if (playing && durationSec > 0)
+                    if (playing && !double.IsNaN(durationSec) && !double.IsInfinity(durationSec) && durationSec > 0 &&
+                        !double.IsNaN(currentTime) && !double.IsInfinity(currentTime) && currentTime >= 0)
                     {
                         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                         long startMs = nowMs - (long)(currentTime * 1000.0);
@@ -88,25 +89,28 @@ namespace SonoraHost
 
         private void Clear()
         {
-            if (!_connected || _pipe == null) return;
-            try
+            lock (_lock)
             {
-                var frame = new Dictionary<string, object>
+                if (!_connected || _pipe == null) return;
+                try
                 {
-                    { "cmd", "SET_ACTIVITY" },
-                    { "args", new Dictionary<string, object>
-                        {
-                            { "pid", Process.GetCurrentProcess().Id },
-                            { "activity", null },
-                        }
-                    },
-                    { "nonce", Guid.NewGuid().ToString("N") },
-                };
-                SendFrame(1, _json.Serialize(frame));
-            }
-            catch
-            {
-                ClosePipe();
+                    var frame = new Dictionary<string, object>
+                    {
+                        { "cmd", "SET_ACTIVITY" },
+                        { "args", new Dictionary<string, object>
+                            {
+                                { "pid", Process.GetCurrentProcess().Id },
+                                { "activity", null },
+                            }
+                        },
+                        { "nonce", Guid.NewGuid().ToString("N") },
+                    };
+                    SendFrameUnsafe(1, _json.Serialize(frame));
+                }
+                catch
+                {
+                    ClosePipeUnsafe();
+                }
             }
         }
 
@@ -120,9 +124,10 @@ namespace SonoraHost
 
                 for (int i = 0; i < 10; i++)
                 {
+                    NamedPipeClientStream pipe = null;
                     try
                     {
-                        var pipe = new NamedPipeClientStream(".", "discord-ipc-" + i, PipeDirection.InOut);
+                        pipe = new NamedPipeClientStream(".", "discord-ipc-" + i, PipeDirection.InOut);
                         pipe.Connect(120);
                         _pipe = pipe;
                         var handshake = _json.Serialize(new Dictionary<string, object>
@@ -132,15 +137,34 @@ namespace SonoraHost
                         });
                         SendFrameUnsafe(0, handshake);
                         _connected = true;
+                        StartDrainLoop(pipe);
                         return true;
                     }
                     catch
                     {
-                        // Try next pipe index
+                        if (pipe != null) { try { pipe.Dispose(); } catch { } }
+                        if (_pipe == pipe) _pipe = null;
                     }
                 }
                 return false;
             }
+        }
+
+        private void StartDrainLoop(NamedPipeClientStream pipe)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                byte[] buf = new byte[4096];
+                try
+                {
+                    while (!_disposed && pipe != null && pipe.IsConnected)
+                    {
+                        int n = pipe.Read(buf, 0, buf.Length);
+                        if (n <= 0) break;
+                    }
+                }
+                catch { }
+            });
         }
 
         private void SendFrame(int opcode, string json)
@@ -167,12 +191,17 @@ namespace SonoraHost
         {
             lock (_lock)
             {
-                _connected = false;
-                if (_pipe != null)
-                {
-                    try { _pipe.Dispose(); } catch { }
-                    _pipe = null;
-                }
+                ClosePipeUnsafe();
+            }
+        }
+
+        private void ClosePipeUnsafe()
+        {
+            _connected = false;
+            if (_pipe != null)
+            {
+                try { _pipe.Dispose(); } catch { }
+                _pipe = null;
             }
         }
 

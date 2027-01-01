@@ -53,7 +53,7 @@ export const MiniApp: React.FC = () => {
     window.sonoraMini?.sendCommand('seek', ratio * state.duration);
   };
 
-  const subtitle = state.activeLyric || state.track?.artists.map((a) => a.name).join(', ') || 'Откройте трек в Sonora';
+  const subtitle = state.activeLyric || state.track?.artists.map((a) => a.name).join(', ') || 'Open a track in Velora';
 
   if (state.mode === 'compact') {
     return (
@@ -98,7 +98,7 @@ export const MiniApp: React.FC = () => {
 
         <div className="mini-compact-meta">
           <div className="mini-title" style={{ textAlign: 'left' }}>
-            {state.track?.title || 'Sonora'}
+            {state.track?.title || 'Velora'}
           </div>
           <div className="mini-lyric" style={{ textAlign: 'left' }}>
             {subtitle}
@@ -212,7 +212,7 @@ export const MiniApp: React.FC = () => {
             style={{ width: `${progress}%`, background: state.accent }}
           />
         </div>
-        <div className="mini-title">{state.track?.title || 'Sonora'}</div>
+        <div className="mini-title">{state.track?.title || 'Velora'}</div>
         <div className="mini-lyric">{subtitle}</div>
       </div>
     </div>

@@ -92,3 +92,69 @@ test('compareSemver orders versions properly', () => {
   assert.equal(upd.compareSemver('3.0.0', 'v3.0.0'), 0);
   assert.equal(upd.compareSemver('2.9.9', '3.0.0'), -1);
 });
+
+test('SponsorBlock merges overlapping and contiguous segments', () => {
+  const segs = sb.parseSponsorSegments([
+    { UUID: 'a', segment: [10, 25], category: 'intro' },
+    { UUID: 'b', segment: [15, 40], category: 'sponsor' },
+    { UUID: 'c', segment: [40.2, 48], category: 'selfpromo' },
+    { UUID: 'd', segment: [90, 100], category: 'outro' },
+  ]);
+  assert.equal(segs.length, 2);
+  assert.equal(segs[0].startSec, 10);
+  assert.equal(segs[0].endSec, 48);
+  assert.equal(segs[1].startSec, 90);
+});
+
+test('Subsonic rejects unsafe schemes and handles single-object responses', () => {
+  assert.throws(() =>
+    sub.buildSubsonicUrl({ url: 'javascript:alert(1)', username: 'a', password: 'b' }, 'ping.view')
+  );
+  assert.throws(() =>
+    sub.buildSubsonicUrl({ url: 'file:///C:/Windows', username: 'a', password: 'b' }, 'ping.view')
+  );
+  const cfg = { url: 'https://nav.example.com', username: 'u', password: 'p' };
+  const s1 = sub.buildSubsonicUrl(cfg, 'ping.view');
+  const s2 = sub.buildSubsonicUrl(cfg, 'ping.view');
+  const salt1 = new URL(s1).searchParams.get('s');
+  const salt2 = new URL(s2).searchParams.get('s');
+  assert.ok(salt1 && salt1.length >= 10);
+  assert.ok(salt2 && salt2.length >= 10);
+  const tracks = sub.parseSubsonicSongs(
+    {
+      'subsonic-response': {
+        randomSongs: {
+          song: { id: 'single-1', title: 'Solo Track', artist: 'Solo', duration: 90 },
+        },
+      },
+    },
+    cfg
+  );
+  assert.equal(tracks.length, 1);
+  assert.equal(tracks[0].videoId, 'nav:single-1');
+});
+
+test('compareSemver orders prerelease tags correctly', () => {
+  assert.equal(upd.compareSemver('3.0.1-alpha', '3.0.1'), -1);
+  assert.equal(upd.compareSemver('3.0.1', '3.0.1-beta'), 1);
+  assert.equal(upd.compareSemver('3.0.0-rc.1', '3.0.0'), -1);
+  assert.equal(upd.compareSemver('3.0.1.2', '3.0.1.1'), 1);
+});
+
+test('i18n interpolation does not expand dollar replacement tokens', () => {
+  assert.equal(
+    i18n.t('en', 'settings.updateAvailable', { v: '$&1.0' }),
+    'Version $&1.0 is available'
+  );
+});
+
+test('ytSubtitles decodeHtmlEntities ignores out-of-range numeric entities', () => {
+  const out = ytSubs.decodeHtmlEntities('ok &#x110000; &#99999999999; &#65;');
+  assert.equal(out, 'ok   A');
+});
+
+test('romanizeLine resets prolonged vowel across whitespace and maps ゔ', () => {
+  assert.equal(rom.romanizeLine('か ー'), 'ka');
+  assert.equal(rom.romanizeLine('か ーか'), 'ka ka');
+  assert.equal(rom.romanizeLine('ゔぁ'), 'vua');
+});

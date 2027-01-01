@@ -85,7 +85,7 @@ export const SmartPlaylistView: React.FC<{ id: SmartPlaylistId }> = ({ id }) => 
       ) : tracks.length === 0 ? (
         <div className="empty-state">
           <h3>Пока недостаточно истории</h3>
-          <p>Послушайте несколько треков в Sonora — этот умный плейлист соберётся автоматически</p>
+          <p>Послушайте несколько треков in Velora — этот умный плейлист соберётся автоматически</p>
         </div>
       ) : (
         <TrackList tracks={tracks} />

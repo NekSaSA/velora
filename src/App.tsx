@@ -56,7 +56,7 @@ const ActiveRouteView: React.FC = () => {
     case 'web':
       return <WebServiceView initialService={route.service} />;
     case 'youtube':
-      return <YouTubeHubView initialTab={route.tab} />;
+      return <YouTubeHubView initialTab={route.tab} initialQuery={route.query} />;
     case 'yt-watch':
       return <YouTubeWatchView videoId={route.videoId} />;
     case 'yt-channel':

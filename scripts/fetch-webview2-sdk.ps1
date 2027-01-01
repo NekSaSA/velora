@@ -16,19 +16,35 @@ if ((Test-Path $CoreDll) -and (Test-Path $WinFormsDll) -and (Test-Path $LoaderDl
 
 New-Item -ItemType Directory -Force -Path $LibDir | Out-Null
 
-$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("sonora-wv2-" + [Guid]::NewGuid().ToString("N"))
+$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("velora-wv2-" + [Guid]::NewGuid().ToString("N"))
 $NupkgPath = Join-Path $TempDir "webview2.zip"
 $ExtractDir = Join-Path $TempDir "pkg"
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 
 try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $Url = "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$Version"
     Write-Host "Downloading Microsoft.Web.WebView2 $Version from NuGet..."
     Invoke-WebRequest -Uri $Url -OutFile $NupkgPath -UseBasicParsing
 
     Write-Host "Extracting WebView2 SDK binaries..."
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($NupkgPath, $ExtractDir)
+    $ExtractPrefix = [System.IO.Path]::GetFullPath($ExtractDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    $Zip = [System.IO.Compression.ZipFile]::OpenRead($NupkgPath)
+    try {
+        foreach ($Entry in $Zip.Entries) {
+            $Dest = [System.IO.Path]::GetFullPath((Join-Path $ExtractDir $Entry.FullName))
+            if (-not $Dest.StartsWith($ExtractPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ([string]::IsNullOrEmpty($Entry.Name)) {
+                New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+            } else {
+                New-Item -ItemType Directory -Force -Path ([System.IO.Path]::GetDirectoryName($Dest)) | Out-Null
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($Entry, $Dest, $true)
+            }
+        }
+    } finally {
+        $Zip.Dispose()
+    }
 
     $CoreSrc = Join-Path $ExtractDir "lib\net462\Microsoft.Web.WebView2.Core.dll"
     if (-not (Test-Path $CoreSrc)) {
@@ -42,6 +58,10 @@ try {
 
     foreach ($s in @($CoreSrc, $WinFormsSrc, $LoaderSrc)) {
         if (-not (Test-Path $s)) { throw "Missing expected file inside NuGet package: $s" }
+        $sig = Get-AuthenticodeSignature -FilePath $s
+        if ($sig.Status -ne "Valid" -or ($sig.SignerCertificate.Subject -notmatch "Microsoft")) {
+            throw "Invalid Authenticode signature on $s (status=$($sig.Status))"
+        }
     }
 
     Copy-Item $CoreSrc $CoreDll -Force

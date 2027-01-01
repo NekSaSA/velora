@@ -158,7 +158,8 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
     showMobileModal ||
     showCommandPalette ||
     Boolean(addToPlaylistTrack) ||
-    Boolean(contextMenu);
+    Boolean(contextMenu) ||
+    !settings.onboardingDone;
 
   const shouldDockVideo = !audioOnly && !pipOpen && !anyOverlayOpen;
 
@@ -171,7 +172,11 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
         return;
       }
       const r = slotRef.current.getBoundingClientRect();
-      if (r.width < 100 || r.height < 60) {
+      const mainEl = slotRef.current.closest('.main-content');
+      const clip = mainEl ? mainEl.getBoundingClientRect() : null;
+      const clippedTop = clip && r.top < clip.top - 4;
+      const clippedBottom = clip && r.bottom > clip.bottom + 4;
+      if (r.width < 100 || r.height < 60 || clippedTop || clippedBottom) {
         void yt.setBounds({ x: 0, y: 0, width: 320, height: 180, visible: false });
         return;
       }
@@ -229,10 +234,11 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
     if (!comments.length || !window.sonora?.youtube) return;
     setTranslatingYt(true);
     try {
-      const batch = comments.slice(0, 20);
-      const tr = await window.sonora.youtube.translateBatch(batch.map((c) => c.text), targetLang);
+      const pending = comments.filter((c) => !translatedComments[c.id]);
+      if (!pending.length) return;
+      const tr = await window.sonora.youtube.translateBatch(pending.map((c) => c.text), targetLang);
       const nextMap: Record<string, string> = {};
-      batch.forEach((c, idx) => {
+      pending.forEach((c, idx) => {
         if (tr[idx] && tr[idx] !== c.text) nextMap[c.id] = tr[idx];
       });
       setTranslatedComments((prev) => ({ ...prev, ...nextMap }));
@@ -383,7 +389,7 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
               <div className="yt-audio-only-info">
                 <div className="yt-audio-only-title">Режим «Только аудио»</div>
                 <div className="yt-audio-only-sub">
-                  Слушайте подкаст или эссе фоном с эквалайзером Sonora
+                  Listen to this video in the background with Velora EQ
                 </div>
                 <button
                   type="button"
@@ -587,8 +593,8 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
               <button
                 type="button"
                 className={`icon-btn ${settings.eq.enabled ? 'active' : ''}`}
-                title="Эквалайзер Sonora"
-                aria-label="Эквалайзер"
+                title="Velora Equalizer"
+                aria-label="Equalizer"
                 onClick={() => setShowEqModal(true)}
               >
                 <SlidersHorizontal size={16} />
@@ -964,10 +970,15 @@ export const YouTubeWatchView: React.FC<{ videoId: string }> = ({ videoId }) => 
                         <img src={qv.thumbnail} alt="" loading="lazy" />
                         {qv.durationText && <span className="yt-duration sm">{qv.durationText}</span>}
                       </button>
-                      <div className="yt-rel-meta" onClick={() => { removeFromVideoQueue(qv.videoId); void openVideo(qv, { audioOnly, startSec: 0 }); }} style={{ cursor: 'pointer' }}>
+                      <button
+                        type="button"
+                        className="yt-rel-meta"
+                        style={{ border: 'none', background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', display: 'block', minWidth: 0, flex: 1 }}
+                        onClick={() => { removeFromVideoQueue(qv.videoId); void openVideo(qv, { audioOnly, startSec: 0 }); }}
+                      >
                         <div className="yt-rel-title">{qv.title}</div>
                         <div className="yt-rel-sub">{qv.channelName}</div>
-                      </div>
+                      </button>
                       <button
                         type="button"
                         className="icon-btn"

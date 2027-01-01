@@ -59,15 +59,23 @@ export const WebServiceView: React.FC<{ initialService?: 'spotify' | 'deezer' }>
         return;
       }
       const r = el.getBoundingClientRect();
-      if (r.width < 40 || r.height < 40) {
+      const mainEl = el.closest('.main-content');
+      const clip = mainEl ? mainEl.getBoundingClientRect() : null;
+      const top = clip ? Math.max(r.top, clip.top) : r.top;
+      const bottom = clip ? Math.min(r.bottom, clip.bottom) : r.bottom;
+      const left = clip ? Math.max(r.left, clip.left) : r.left;
+      const right = clip ? Math.min(r.right, clip.right) : r.right;
+      const w = right - left;
+      const h = bottom - top;
+      if (w < 80 || h < 80 || (clip && r.top < clip.top - 4)) {
         void wp.setBounds({ x: 0, y: 0, width: 320, height: 240, visible: false });
         return;
       }
       void wp.setBounds({
-        x: Math.round(r.left),
-        y: Math.round(r.top),
-        width: Math.round(r.width),
-        height: Math.round(r.height),
+        x: Math.round(left),
+        y: Math.round(top),
+        width: Math.round(w),
+        height: Math.round(h),
         visible: true,
       });
     };

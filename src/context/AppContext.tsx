@@ -59,7 +59,7 @@ export type Route =
   | { page: 'local' }
   | { page: 'navidrome' }
   | { page: 'web'; service?: 'spotify' | 'deezer' }
-  | { page: 'youtube'; tab?: 'home' | 'subscriptions' | 'history' | 'watchLater' | 'playlists' }
+  | { page: 'youtube'; tab?: 'home' | 'subscriptions' | 'history' | 'watchLater' | 'playlists'; query?: string }
   | { page: 'yt-watch'; videoId: string }
   | { page: 'yt-channel'; browseId: string }
   | { page: 'yt-playlist'; id: string; title?: string }
@@ -242,13 +242,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (!showCommandPalette && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable)) {
+          return;
+        }
+        if (!showCommandPalette && (showEqModal || showSettingsModal || showAppearanceModal || showNewPlaylistModal || showLoginModal || showMobileModal)) {
+          return;
+        }
         e.preventDefault();
         setShowCommandPalette((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [showCommandPalette, showEqModal, showSettingsModal, showAppearanceModal, showNewPlaylistModal, showLoginModal, showMobileModal]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-material', settings.windowMaterial || 'none');
@@ -460,24 +468,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const checkForUpdates = useCallback(async () => {
-    if (!window.sonora?.httpFetch) return;
+    if (!window.sonora?.httpFetch) {
+      showToast('Update check is available in the desktop app');
+      return;
+    }
     setUpdateChecking(true);
     try {
       const resp = await window.sonora.httpFetch(
         `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
         10000
       );
-      if (resp?.ok && resp.body) {
-        const data = JSON.parse(resp.body) as { tag_name?: string; html_url?: string };
-        const tag = String(data.tag_name || '').trim();
-        if (tag && compareSemver(tag, APP_VERSION) > 0) {
-          setLatestVersion(tag);
-          if (data.html_url) setReleaseUrl(data.html_url);
-          showToast(translate(lang, 'settings.updateAvailable', { v: tag }));
-        } else {
-          setLatestVersion('');
-          showToast(translate(lang, 'settings.upToDate'));
+      if (!resp?.ok || !resp.body) {
+        showToast(`Could not check updates (HTTP ${resp?.status ?? 'error'})`);
+        return;
+      }
+      const data = JSON.parse(resp.body) as { tag_name?: string; html_url?: string };
+      const tag = String(data.tag_name || '').trim();
+      if (tag && compareSemver(tag, APP_VERSION) > 0) {
+        setLatestVersion(tag);
+        let safeReleaseUrl = `https://github.com/${GITHUB_REPO}/releases/latest`;
+        if (data.html_url) {
+          try {
+            const u = new URL(data.html_url);
+            if (u.protocol === 'https:' && (u.hostname === 'github.com' || u.hostname === 'www.github.com')) {
+              safeReleaseUrl = u.toString();
+            }
+          } catch {
+            // keep hardcoded safe URL
+          }
         }
+        setReleaseUrl(safeReleaseUrl);
+        showToast(translate(lang, 'settings.updateAvailable', { v: tag }));
+      } else {
+        setLatestVersion('');
+        showToast(translate(lang, 'settings.upToDate'));
       }
     } catch {
       showToast('Could not reach GitHub Releases');

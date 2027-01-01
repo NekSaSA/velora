@@ -115,6 +115,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const settingsRef = useRef(settings);
   const localEngineRef = useRef<LocalAudioEngine | null>(null);
   const activeStreamModeRef = useRef(false);
+  const loadGenRef = useRef(0);
+  const durationRef = useRef(0);
   const flushStatsRef = useRef<() => void>(() => {});
   const advanceTrackRef = useRef<(fromNaturalEnd?: boolean) => void>(() => {});
 
@@ -122,6 +124,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   queueRef.current = queue;
   indexRef.current = currentIndex;
   settingsRef.current = settings;
+  durationRef.current = duration;
 
   const getInterpolatedTime = useCallback(() => {
     const a = timeAnchorRef.current;
@@ -145,15 +148,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Flush stats for previous track
   const flushStats = useCallback(() => {
     const s = statsSessionRef.current;
-    if (s.track && !s.recorded && s.listenedSec >= 20 && window.sonora) {
+    const listened = Number.isFinite(s.listenedSec) ? s.listenedSec : 0;
+    if (s.track && !s.recorded && listened >= 20 && window.sonora) {
       s.recorded = true;
+      const liveDur = Number.isFinite(durationRef.current) && durationRef.current > 0
+        ? durationRef.current
+        : (Number.isFinite(s.track.durationSec) ? s.track.durationSec : 0);
       void window.sonora.stats.recordPlay({
         videoId: s.track.videoId,
         title: s.track.title,
         artist: artistText(s.track.artists),
         thumbnail: s.track.thumbnail,
-        durationSec: s.track.durationSec,
-        listenedSec: s.listenedSec,
+        durationSec: liveDur,
+        listenedSec: listened,
         playedAt: Date.now(),
       });
     }
@@ -218,6 +225,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const startEngineTrack = useCallback(
     async (track: Track) => {
+      const myGen = ++loadGenRef.current;
       flushStats();
       statsSessionRef.current = {
         track,
@@ -234,7 +242,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (track.streamUrl) {
         activeStreamModeRef.current = true;
         if (window.sonora) {
-          void window.sonora.player.pause().catch(() => {});
+          await window.sonora.player.pause().catch(() => {});
+          if (myGen !== loadGenRef.current) return;
         }
         if (localEngineRef.current) {
           localEngineRef.current.setCrossfadeSec(settingsRef.current.crossfadeSec || 0);
@@ -488,32 +497,32 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const playNextInQueue = useCallback(
     (track: Track) => {
-      setQueue((prev) => {
-        if (prev.length === 0) {
-          setCurrentIndex(0);
-          void startEngineTrack(track);
-          return [track];
-        }
+      const prev = queueRef.current;
+      if (prev.length === 0) {
+        setQueue([track]);
+        setCurrentIndex(0);
+        void startEngineTrack(track);
+      } else {
         const copy = [...prev];
         copy.splice(indexRef.current + 1, 0, track);
-        return copy;
-      });
-      showToast('Воспроизведётся следующим');
+        setQueue(copy);
+      }
+      showToast('Playing next');
     },
     [startEngineTrack, showToast]
   );
 
   const addToQueue = useCallback(
     (track: Track) => {
-      setQueue((prev) => {
-        if (prev.length === 0) {
-          setCurrentIndex(0);
-          void startEngineTrack(track);
-          return [track];
-        }
-        return [...prev, track];
-      });
-      showToast('Добавлено в очередь');
+      const prev = queueRef.current;
+      if (prev.length === 0) {
+        setQueue([track]);
+        setCurrentIndex(0);
+        void startEngineTrack(track);
+      } else {
+        setQueue([...prev, track]);
+      }
+      showToast('Added to queue');
     },
     [startEngineTrack, showToast]
   );
@@ -709,9 +718,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     localEngineRef.current = engine;
     return () => {
-      engine.stop();
+      engine.dispose();
       localEngineRef.current = null;
     };
+  }, []);
+
+  // Flush listening stats on window close
+  useEffect(() => {
+    const onUnload = () => flushStatsRef.current();
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
   }, []);
 
   // Sync DSP & volume settings to LocalAudioEngine
@@ -725,26 +741,26 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     engine.setCrossfadeSec(settings.crossfadeSec || 0);
   }, [settings.volume, settings.muted, settings.eq, settings.normalization, settings.playbackRate, settings.crossfadeSec]);
 
-  // Sleep timer fade-out monitor
+  // Sleep timer fade-out monitor (respects live mute/volume)
   useEffect(() => {
     if (!sleepTimerEnd) return;
-    const baseVol = settingsRef.current.volume;
     const timer = window.setInterval(() => {
       const remMs = sleepTimerEnd - Date.now();
+      const targetVol = settingsRef.current.muted ? 0 : settingsRef.current.volume;
       if (remMs <= 0) {
         setSleepTimerEnd(null);
         setPlaying(false);
         if (activeStreamModeRef.current) {
           localEngineRef.current?.pause();
-          localEngineRef.current?.setVolume(baseVol);
+          localEngineRef.current?.setVolume(targetVol);
         } else {
           void window.sonora?.player.pause();
-          void window.sonora?.player.setVolume(baseVol);
+          void window.sonora?.player.setVolume(targetVol);
         }
         showToast('Sleep timer stopped playback');
-      } else if (remMs <= 10_000 && playing) {
+      } else if (remMs <= 10_000 && playing && targetVol > 0) {
         const factor = Math.max(0.05, remMs / 10_000);
-        const faded = Math.round(baseVol * factor);
+        const faded = Math.round(targetVol * factor);
         if (activeStreamModeRef.current) localEngineRef.current?.setVolume(faded);
         else void window.sonora?.player.setVolume(faded);
       }
@@ -759,7 +775,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [sleepTimerEnd, playing, showToast]);
 
-  // Listen to Electron engine ticks & track end
+  // Listen to native engine ticks & track end (stable subscription, no playing dep)
   useEffect(() => {
     if (!window.sonora) return;
     const offTick = window.sonora.player.onTick((tick) => {
@@ -771,7 +787,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setCurrentTime(tick.currentTime);
       if (tick.duration > 0) setDuration(tick.duration);
       setBuffering(tick.buffering);
-      if (!tick.buffering && tick.duration > 0 && !tick.paused !== playing) {
+      if (!tick.buffering && tick.duration > 0) {
         setPlaying(!tick.paused);
       }
       timeAnchorRef.current = {
@@ -799,7 +815,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       offTick();
       offEnded();
     };
-  }, [advanceTrack, flushStats, playing]);
+  }, [advanceTrack, flushStats]);
 
   // Wire Media Session API for Windows SMTC & keyboard media keys
   useEffect(() => {

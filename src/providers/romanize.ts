@@ -40,7 +40,7 @@ const KANA_MAP: Record<string, string> = {
   ま: 'ma', み: 'mi', む: 'mu', め: 'me', も: 'mo',
   や: 'ya', ゆ: 'yu', よ: 'yo',
   ら: 'ra', り: 'ri', る: 'ru', れ: 're', ろ: 'ro',
-  わ: 'wa', を: 'o', ん: 'n',
+  わ: 'wa', ゐ: 'wi', ゑ: 'we', を: 'o', ん: 'n', ゔ: 'vu',
   が: 'ga', ぎ: 'gi', ぐ: 'gu', げ: 'ge', ご: 'go',
   ざ: 'za', じ: 'ji', ず: 'zu', ぜ: 'ze', ぞ: 'zo',
   だ: 'da', ぢ: 'ji', づ: 'zu', で: 'de', ど: 'do',
@@ -124,10 +124,12 @@ export function romanizeLine(text: string): string | null {
       } else {
         out += rep;
       }
+      prevVowel = '';
       continue;
     }
 
     out += ch;
+    prevVowel = '';
   }
 
   const cleaned = out.replace(/\s+/g, ' ').trim();

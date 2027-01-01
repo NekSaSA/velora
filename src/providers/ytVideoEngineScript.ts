@@ -945,8 +945,9 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
   }
 
   window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
     const k = e.key.toLowerCase();
     if (e.code === 'Space' || k === 'k') {
       e.preventDefault();
@@ -1001,6 +1002,11 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
       state.silentChunkStreak = 0;
       state.silentReportedFor = '';
       state.customCues = [];
+      state.sponsorSegments = [];
+      state.chapters = [];
+      state.inFastSilence = false;
+      state.silenceSinceMs = 0;
+      lastRenderedChaptersSig = '';
       lastRenderedSubKey = '';
       if (typeof o.volume === 'number') state.volume = o.volume;
       if (o.quality) state.quality = o.quality;
@@ -1038,6 +1044,11 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
       if (o.eq) state.eq = o.eq;
       if (typeof o.normalization === 'boolean') state.normalization = o.normalization;
       state.endReportedFor = '';
+      state.sponsorSegments = [];
+      state.chapters = [];
+      state.inFastSilence = false;
+      state.silenceSinceMs = 0;
+      lastRenderedChaptersSig = '';
       if (state.activeVideoId) waitAndStart(state.activeVideoId);
       return true;
     },
@@ -1050,6 +1061,11 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
     },
     pause() {
       state.desiredPlaying = false;
+      if (state.inFastSilence) {
+        state.inFastSilence = false;
+        state.silenceSinceMs = 0;
+        applyRate();
+      }
       try { getPlayer()?.pauseVideo?.(); } catch {}
       try { getVideo()?.pause?.(); } catch {}
       revealHud(true);
@@ -1066,6 +1082,8 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
     },
     setRate(rate) {
       state.playbackRate = Math.max(0.5, Math.min(2.5, Number(rate) || 1));
+      state.inFastSilence = false;
+      state.silenceSinceMs = 0;
       applyRate();
       return true;
     },
@@ -1167,6 +1185,11 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
       if (!baseUrl || typeof baseUrl !== 'string') return null;
       try {
         const u = new URL(baseUrl, location.origin);
+        const h = u.hostname.toLowerCase();
+        const allowed = u.protocol === 'https:' && (
+          h === 'youtube.com' || h.endsWith('.youtube.com') || h.endsWith('.googlevideo.com')
+        );
+        if (!allowed) return null;
         u.searchParams.set('fmt', 'json3');
         if (tlang) u.searchParams.set('tlang', String(tlang));
         const res = await fetch(u.toString(), { credentials: 'include' });
@@ -1179,9 +1202,14 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
   };
 
   injectStealthCss();
+  let obsTimer = 0;
   const obs = new MutationObserver(() => {
-    injectStealthCss();
-    ensureOverlayUi();
+    if (obsTimer) return;
+    obsTimer = window.setTimeout(() => {
+      obsTimer = 0;
+      injectStealthCss();
+      ensureOverlayUi();
+    }, 250);
   });
   const attachObs = () => {
     if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
@@ -1243,7 +1271,7 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
           ui.scrubBuf.style.width = Math.min(100, (bufEnd / dur) * 100) + '%';
         } catch {}
       }
-      const chSig = dur > 0 ? Math.round(dur) + ':' + state.chapters.length + ':' + state.sponsorSegments.length : '';
+      const chSig = dur > 0 ? actualVid + ':' + Math.round(dur) + ':' + state.chapters.length + ':' + state.sponsorSegments.length : '';
       if (chSig !== lastRenderedChaptersSig) {
         lastRenderedChaptersSig = chSig;
         ui.chaptersWrap.innerHTML = '';
@@ -1251,6 +1279,7 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
         if (dur > 0 && state.sponsorSegments.length > 0) {
           for (let j = 0; j < state.sponsorSegments.length; j++) {
             const seg = state.sponsorSegments[j];
+            if (!seg || !Number.isFinite(seg.startSec) || !Number.isFinite(seg.endSec) || seg.endSec <= seg.startSec) continue;
             const left = Math.max(0, Math.min(99.5, (seg.startSec / dur) * 100));
             const width = Math.max(0.5, Math.min(100 - left, ((seg.endSec - seg.startSec) / dur) * 100));
             const bar = document.createElement('span');
@@ -1268,7 +1297,7 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
           }
         }
       }
-      if (state.podcastSkipSilence && !paused && podcastAnalyser && podcastBuf) {
+      if (state.podcastSkipSilence && !paused && audioCtx && audioCtx.state === 'running' && podcastAnalyser && podcastBuf) {
         podcastAnalyser.getFloatTimeDomainData(podcastBuf);
         let sq = 0;
         for (let k = 0; k < podcastBuf.length; k++) sq += podcastBuf[k] * podcastBuf[k];
@@ -1278,9 +1307,9 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
           if (!state.silenceSinceMs) state.silenceSinceMs = nowMs;
           if (!state.inFastSilence && nowMs - state.silenceSinceMs > 550) {
             state.inFastSilence = true;
-            const fastRate = Math.max(2.2, Number(state.playbackRate) || 1);
-            try { if (p && typeof p.setPlaybackRate === 'function') p.setPlaybackRate(fastRate); } catch {}
-            if (v) v.playbackRate = fastRate;
+            const fastRate = Math.max(2.0, Number(state.playbackRate) || 1);
+            try { if (p && typeof p.setPlaybackRate === 'function') p.setPlaybackRate(Math.min(2.0, fastRate)); } catch {}
+            if (v) v.playbackRate = Math.min(2.0, fastRate);
           }
         } else {
           state.silenceSinceMs = 0;
@@ -1297,10 +1326,16 @@ export const YT_VIDEO_ENGINE_SCRIPT = String.raw`(() => {
 
     renderSubtitlesAt(cur);
 
-    if (ended && state.activeVideoId && cur > 1 && state.endReportedFor !== state.activeVideoId) {
-      state.endReportedFor = state.activeVideoId;
+    const endVid = actualVid || state.activeVideoId;
+    if (ended && endVid && cur > 1 && state.endReportedFor !== endVid) {
+      state.endReportedFor = endVid;
       state.desiredPlaying = false;
-      post('ended', { videoId: state.activeVideoId });
+      if (state.inFastSilence) {
+        state.inFastSilence = false;
+        state.silenceSinceMs = 0;
+        applyRate();
+      }
+      post('ended', { videoId: endVid });
     }
 
     post('tick', {

@@ -14,7 +14,7 @@ namespace VeloraInstaller
     internal static class Program
     {
         private const string AppName = "Velora";
-        private const string AppVersion = "3.0.0";
+        private const string AppVersion = "3.0.1";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Velora";
 
         [STAThread]
@@ -72,6 +72,44 @@ namespace VeloraInstaller
             );
         }
 
+        private static bool IsSafeInstallDir(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return false;
+            try
+            {
+                string full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string root = Path.GetPathRoot(full);
+                if (root != null && string.Equals(full, root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (full.IndexOfAny(new[] { '"', '&', '|', '%', '^', '(', ')', '<', '>', ';', '\r', '\n' }) >= 0)
+                    return false;
+                string[] forbidden = new[]
+                {
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                    Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                };
+                foreach (var f in forbidden)
+                {
+                    if (!string.IsNullOrEmpty(f) &&
+                        string.Equals(full, f.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static void PerformInstall(
             string targetDir,
             bool desktopShortcut,
@@ -79,8 +117,13 @@ namespace VeloraInstaller
             Action<int, string> progress
         )
         {
+            if (!IsSafeInstallDir(targetDir))
+                throw new InvalidOperationException("Invalid installation directory. Choose a dedicated subfolder such as LocalAppData\\Velora.");
+
             if (progress != null) progress(5, "Подготовка папки установки...");
             Directory.CreateDirectory(targetDir);
+
+            string targetPrefix = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
             // Stop running Velora.exe inside target directory if updating
             try
@@ -92,7 +135,7 @@ namespace VeloraInstaller
                         try
                         {
                             if (p.MainModule != null &&
-                                p.MainModule.FileName.StartsWith(targetDir, StringComparison.OrdinalIgnoreCase))
+                                p.MainModule.FileName.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase))
                             {
                                 p.Kill();
                                 p.WaitForExit(2000);
@@ -113,9 +156,12 @@ namespace VeloraInstaller
                 {
                     int total = Math.Max(1, archive.Entries.Count);
                     int done = 0;
-                    string targetPrefix = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                     foreach (var entry in archive.Entries)
                     {
+                        // Skip POSIX symlink entries
+                        int unixType = (entry.ExternalAttributes >> 16) & 0xF000;
+                        if (unixType == 0xA000) continue;
+
                         string destPath = Path.GetFullPath(Path.Combine(targetDir, entry.FullName));
                         if (!destPath.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase) &&
                             !string.Equals(destPath, Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase))
@@ -128,7 +174,9 @@ namespace VeloraInstaller
                         }
                         else
                         {
-                            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
+                            string parentDir = Path.GetDirectoryName(destPath);
+                            Directory.CreateDirectory(parentDir);
+                            if (HasReparsePointAncestor(parentDir, targetPrefix)) continue;
                             entry.ExtractToFile(destPath, true);
                         }
                         done++;
@@ -199,6 +247,25 @@ namespace VeloraInstaller
             if (progress != null) progress(100, "Установка завершена!");
         }
 
+        private static bool HasReparsePointAncestor(string dir, string stopPrefix)
+        {
+            string cur = Path.GetFullPath(dir);
+            string stop = stopPrefix.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            while (!string.IsNullOrEmpty(cur) && cur.Length >= stop.Length)
+            {
+                try
+                {
+                    if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0) return true;
+                }
+                catch { return true; }
+                if (string.Equals(cur.TrimEnd(Path.DirectorySeparatorChar), stop, StringComparison.OrdinalIgnoreCase)) break;
+                string parent = Path.GetDirectoryName(cur);
+                if (string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase)) break;
+                cur = parent;
+            }
+            return false;
+        }
+
         private static int RunUninstall(bool silent)
         {
             if (!silent)
@@ -235,19 +302,17 @@ namespace VeloraInstaller
 
             try
             {
-                if (!string.IsNullOrEmpty(installDir) && Directory.Exists(installDir))
+                if (!string.IsNullOrEmpty(installDir) && Directory.Exists(installDir) && IsSafeInstallDir(installDir))
                 {
                     string safeDir = Path.GetFullPath(installDir);
-                    if (safeDir.IndexOf('"') < 0 && safeDir.IndexOf('&') < 0 && safeDir.IndexOf('|') < 0)
+                    string escapedPs = safeDir.Replace("'", "''");
+                    Process.Start(new ProcessStartInfo
                     {
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = "cmd.exe",
-                            Arguments = "/c timeout /t 2 /nobreak >nul & rmdir /s /q \"" + safeDir + "\"",
-                            CreateNoWindow = true,
-                            UseShellExecute = false,
-                        });
-                    }
+                        FileName = "powershell.exe",
+                        Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Start-Sleep -Seconds 2; Remove-Item -LiteralPath '" + escapedPs + "' -Recurse -Force -ErrorAction SilentlyContinue\"",
+                        CreateNoWindow = true,
+                        UseShellExecute = false,
+                    });
                 }
             }
             catch { }
@@ -261,11 +326,13 @@ namespace VeloraInstaller
 
         private static void CreateShortcut(string shortcutPath, string targetPath, string workingDir, string iconPath, string description)
         {
+            object shell = null;
+            object shortcut = null;
             try
             {
                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                object shell = Activator.CreateInstance(shellType);
-                object shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { shortcutPath });
+                shell = Activator.CreateInstance(shellType);
+                shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { shortcutPath });
                 Type scType = shortcut.GetType();
                 scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { targetPath });
                 scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workingDir });
@@ -275,10 +342,13 @@ namespace VeloraInstaller
                     scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconPath });
                 }
                 scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
-                Marshal.ReleaseComObject(shortcut);
-                Marshal.ReleaseComObject(shell);
             }
             catch { }
+            finally
+            {
+                if (shortcut != null) try { Marshal.ReleaseComObject(shortcut); } catch { }
+                if (shell != null) try { Marshal.ReleaseComObject(shell); } catch { }
+            }
         }
     }
 
@@ -298,7 +368,7 @@ namespace VeloraInstaller
 
         public InstallerForm(string initialDir)
         {
-            Text = "Установка Velora 2.0";
+            Text = "Install Velora 3.0.1";
             Size = new Size(520, 390);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -309,7 +379,7 @@ namespace VeloraInstaller
 
             var title = new Label
             {
-                Text = "Velora 2.0",
+                Text = "Velora 3.0.1",
                 Location = new Point(28, 22),
                 Size = new Size(440, 32),
                 Font = new Font("Segoe UI", 18f, FontStyle.Bold),

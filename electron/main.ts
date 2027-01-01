@@ -27,7 +27,7 @@ import {
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
-app.setAppUserModelId('app.sonora.ytm');
+app.setAppUserModelId('app.velora.desktop');
 
 function getAppIconPath(): string | undefined {
   const icoPath = path.join(__dirname, '..', 'build', 'icon.ico');
@@ -630,14 +630,25 @@ function registerIpc(): void {
 
   // CORS-free artwork bytes fetch for cover-art color extraction
   ipcMain.handle('art:fetchDataUrl', async (_e, url: string) => {
-    if (!url || !/^https?:\/\//.test(url)) return null;
+    if (!url) return null;
     try {
-      const res = await fetch(url, {
+      const u = new URL(url);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      const h = u.hostname.toLowerCase();
+      if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.startsWith('169.254.') || h.startsWith('10.') || h.startsWith('192.168.')) {
+        return null;
+      }
+      const res = await fetch(u.toString(), {
         headers: { 'User-Agent': CHROME_UA },
+        redirect: 'error',
       });
       if (!res.ok) return null;
-      const mime = res.headers.get('content-type') || 'image/jpeg';
+      const mime = (res.headers.get('content-type') || '').toLowerCase();
+      if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'].includes(mime.split(';')[0].trim())) {
+        return null;
+      }
       const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > 10 * 1024 * 1024) return null;
       return `data:${mime};base64,${buf.toString('base64')}`;
     } catch {
       return null;
@@ -656,7 +667,7 @@ app.whenReady().then(() => {
   setInterval(async () => {
     try {
       const st = await ytmApi.getAuthState();
-      if (st.signedIn && st.accountName === 'YouTube Music Premium') {
+      if (!st.signedIn) {
         mainWindow?.webContents.send('auth:expired');
       }
     } catch {}

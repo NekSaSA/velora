@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -64,23 +65,75 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
   });
   res.end(body);
 }
 
-function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+const ALLOWED_ART_HOSTS = [
+  'googleusercontent.com',
+  'ggpht.com',
+  'ytimg.com',
+  'mzstatic.com',
+  'youtube.com',
+];
+
+function isAllowedArtUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const h = u.hostname.toLowerCase();
+    return ALLOWED_ART_HOSTS.some((suffix) => h === suffix || h.endsWith('.' + suffix));
+  } catch {
+    return false;
+  }
+}
+
+function safeDecode(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+function readCookieValue(header: string | undefined, name: string): string {
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return '';
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown> | null> {
+  const MAX_BODY = 64 * 1024;
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+    let total = 0;
+    let aborted = false;
+    req.on('data', (c) => {
+      if (aborted) return;
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+      total += buf.length;
+      if (total > MAX_BODY) {
+        aborted = true;
+        resolve(null);
+        return;
+      }
+      chunks.push(buf);
+    });
     req.on('end', () => {
+      if (aborted) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')) as Record<string, unknown>);
       } catch {
         resolve({});
       }
     });
-    req.on('error', () => resolve({}));
+    req.on('error', () => {
+      if (!aborted) resolve({});
+    });
   });
 }
 
@@ -95,6 +148,7 @@ function getBuildDir(): string {
 export class MobileServer {
   private server: http.Server | null = null;
   private port = DEFAULT_PORT;
+  private readonly authToken = crypto.randomBytes(24).toString('base64url');
 
   async start(): Promise<void> {
     if (this.server) return;
@@ -129,8 +183,8 @@ export class MobileServer {
 
   async getInfo(): Promise<MobileServerInfo> {
     const ips = getCandidateLanIps();
-    const allUrls = ips.map((ip) => `http://${ip}:${this.port}`);
-    const primaryUrl = allUrls[0] || `http://127.0.0.1:${this.port}`;
+    const allUrls = ips.map((ip) => `http://${ip}:${this.port}/?token=${this.authToken}`);
+    const primaryUrl = allUrls[0] || `http://127.0.0.1:${this.port}/?token=${this.authToken}`;
     let qrSvg = '';
     try {
       qrSvg = await QRCode.toString(primaryUrl, {
@@ -159,22 +213,30 @@ export class MobileServer {
     const pathname = url.pathname;
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Range',
-      });
+      res.writeHead(204);
       res.end();
       return;
     }
+
+    const tokenFromQuery = url.searchParams.get('token') || '';
+    const hasValidQueryToken =
+      tokenFromQuery.length === this.authToken.length &&
+      crypto.timingSafeEqual(Buffer.from(tokenFromQuery), Buffer.from(this.authToken));
+    const cookieToken = readCookieValue(req.headers.cookie, 'velora_token');
+    const headerToken = String(req.headers['x-velora-token'] || '');
+    const candidateToken = cookieToken || headerToken;
+    const isAuthed =
+      hasValidQueryToken ||
+      (candidateToken.length === this.authToken.length &&
+        crypto.timingSafeEqual(Buffer.from(candidateToken), Buffer.from(this.authToken)));
 
     try {
       // PWA manifest & iOS home-screen icons
       if (pathname === '/manifest.webmanifest') {
         const manifest = {
-          name: 'Sonora',
-          short_name: 'Sonora',
-          description: 'YouTube Music в стиле Apple Music для iPhone',
+          name: 'Velora',
+          short_name: 'Velora',
+          description: 'Velora Mobile Remote',
           start_url: '/',
           display: 'standalone',
           orientation: 'portrait',
@@ -202,26 +264,36 @@ export class MobileServer {
         }
       }
 
-      // API routes
+      // API routes require per-session pairing token
       if (pathname.startsWith('/api/')) {
+        if (!isAuthed) {
+          sendJson(res, 401, { error: 'Unauthorized — scan the QR code from Velora desktop' });
+          return;
+        }
         await this.handleApi(req, res, url);
         return;
       }
 
       // Static built mobile PWA assets
-      const distDir = getDistDir();
+      const distDir = path.resolve(getDistDir());
       if (pathname === '/' || pathname === '/mobile' || pathname === '/mobile.html') {
         const mobileHtml = path.join(distDir, 'mobile.html');
         if (fs.existsSync(mobileHtml)) {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+          const headers: Record<string, string> = {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache',
+          };
+          if (hasValidQueryToken) {
+            headers['Set-Cookie'] = `velora_token=${this.authToken}; HttpOnly; SameSite=Strict; Path=/`;
+          }
+          res.writeHead(200, headers);
           fs.createReadStream(mobileHtml).pipe(res);
           return;
         }
       }
 
-      const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
-      const fullPath = path.join(distDir, safePath);
-      if (fullPath.startsWith(distDir) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+      const fullPath = path.resolve(distDir, '.' + pathname);
+      if (fullPath.startsWith(distDir + path.sep) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
         const ext = path.extname(fullPath).toLowerCase();
         res.writeHead(200, {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
@@ -296,31 +368,32 @@ export class MobileServer {
       return;
     }
     if (p.startsWith('/api/album/')) {
-      sendJson(res, 200, await ytmApi.getAlbum(decodeURIComponent(p.slice('/api/album/'.length))));
+      const id = safeDecode(p.slice('/api/album/'.length));
+      if (id === null) { sendJson(res, 400, { error: 'Invalid ID' }); return; }
+      sendJson(res, 200, await ytmApi.getAlbum(id));
       return;
     }
     if (p.startsWith('/api/playlist/')) {
-      sendJson(
-        res,
-        200,
-        await ytmApi.getPlaylist(decodeURIComponent(p.slice('/api/playlist/'.length)))
-      );
+      const id = safeDecode(p.slice('/api/playlist/'.length));
+      if (id === null) { sendJson(res, 400, { error: 'Invalid ID' }); return; }
+      sendJson(res, 200, await ytmApi.getPlaylist(id));
       return;
     }
     if (p.startsWith('/api/artist/')) {
-      sendJson(res, 200, await ytmApi.getArtist(decodeURIComponent(p.slice('/api/artist/'.length))));
+      const id = safeDecode(p.slice('/api/artist/'.length));
+      if (id === null) { sendJson(res, 400, { error: 'Invalid ID' }); return; }
+      sendJson(res, 200, await ytmApi.getArtist(id));
       return;
     }
     if (p.startsWith('/api/radio/')) {
-      sendJson(
-        res,
-        200,
-        await ytmApi.getRadioQueue(decodeURIComponent(p.slice('/api/radio/'.length)))
-      );
+      const id = safeDecode(p.slice('/api/radio/'.length));
+      if (id === null) { sendJson(res, 400, { error: 'Invalid ID' }); return; }
+      sendJson(res, 200, await ytmApi.getRadioQueue(id));
       return;
     }
     if (p === '/api/like' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      if (body === null) { sendJson(res, 413, { error: 'Payload too large' }); return; }
       const videoId = String(body.videoId || '');
       const rating = (String(body.rating || 'LIKE') as LikeStatus);
       const ok = await ytmApi.rateTrack(videoId, rating);
@@ -337,27 +410,51 @@ export class MobileServer {
     }
     if (p === '/api/art') {
       const artUrl = url.searchParams.get('url') || '';
-      if (!/^https?:\/\//.test(artUrl)) {
-        sendJson(res, 400, { error: 'Invalid art URL' });
+      if (!isAllowedArtUrl(artUrl)) {
+        sendJson(res, 400, { error: 'Disallowed art host' });
         return;
       }
-      const r = await fetch(artUrl, { headers: { 'User-Agent': CHROME_UA } });
-      if (!r.ok) {
-        res.writeHead(404);
-        res.end();
-        return;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const r = await fetch(artUrl, {
+          headers: { 'User-Agent': CHROME_UA },
+          redirect: 'error',
+          signal: ctrl.signal,
+        });
+        if (!r.ok) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        if (!ct.startsWith('image/')) {
+          sendJson(res, 415, { error: 'Not an image' });
+          return;
+        }
+        const len = Number(r.headers.get('content-length') || '0');
+        if (len > 5 * 1024 * 1024) {
+          sendJson(res, 413, { error: 'Image too large' });
+          return;
+        }
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 5 * 1024 * 1024) {
+          sendJson(res, 413, { error: 'Image too large' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': ct,
+          'Cache-Control': 'public, max-age=86400',
+        });
+        res.end(buf);
+      } finally {
+        clearTimeout(timer);
       }
-      res.writeHead(200, {
-        'Content-Type': r.headers.get('content-type') || 'image/jpeg',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'public, max-age=86400',
-      });
-      const buf = Buffer.from(await r.arrayBuffer());
-      res.end(buf);
       return;
     }
     if (p.startsWith('/api/stream/')) {
-      const videoId = decodeURIComponent(p.slice('/api/stream/'.length));
+      const videoId = safeDecode(p.slice('/api/stream/'.length));
+      if (videoId === null) { sendJson(res, 400, { error: 'Invalid video ID' }); return; }
       await this.proxyAudioStream(req, res, videoId);
       return;
     }
@@ -371,7 +468,9 @@ export class MobileServer {
     videoId: string
   ): Promise<void> {
     const controller = new AbortController();
-    req.on('close', () => controller.abort());
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
 
     let stream = await resolveIosAudioStream(videoId);
     const rangeHeader = req.headers.range;
