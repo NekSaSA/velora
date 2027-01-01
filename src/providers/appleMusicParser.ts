@@ -3,6 +3,7 @@ import type {
   AlbumSummary,
   AppleStorefront,
   ArtistDetail,
+  ArtistRef,
   ArtistSummary,
   HomeData,
   MediaCardItem,
@@ -73,6 +74,43 @@ function getResourceId(item: AppleResource): { id: string; catalogId?: string; i
   return { id: rawId, catalogId: catalogId ? String(catalogId) : undefined, isLibrary };
 }
 
+function mapAppleArtists(item: AppleResource, fallbackName: string): ArtistRef[] {
+  const rels = Array.isArray(item?.relationships?.artists?.data)
+    ? item.relationships!.artists!.data!.filter(Boolean)
+    : [];
+  const fb = (fallbackName || '').trim();
+  if (rels.length === 0) {
+    return fb ? [{ name: fb }] : [];
+  }
+  const allNamed = rels.every((r) => Boolean(r.attributes?.name));
+  if (allNamed) {
+    return rels.map((r) => ({
+      name: String(r.attributes!.name),
+      id: r.id ? String(r.id) : undefined,
+    }));
+  }
+  if (rels.length === 1) {
+    const name = String(rels[0].attributes?.name || fb || '');
+    return name ? [{ name, id: rels[0].id ? String(rels[0].id) : undefined }] : [];
+  }
+  const splitParts = fb
+    ? fb.split(/\s*(?:,\s+|\s+&\s+|\s+feat\.\s+|\s+ft\.\s+|\s+×\s+)\s*/i).filter(Boolean)
+    : [];
+  if (splitParts.length === rels.length) {
+    return rels.map((r, idx) => ({
+      name: String(r.attributes?.name || splitParts[idx]),
+      id: r.id ? String(r.id) : undefined,
+    }));
+  }
+  const mapped = rels
+    .map((r, idx) => {
+      const name = String(r.attributes?.name || (idx === 0 ? fb : '')).trim();
+      return name ? { name, id: r.id ? String(r.id) : undefined } : null;
+    })
+    .filter(Boolean) as ArtistRef[];
+  return mapped.length > 0 ? mapped : fb ? [{ name: fb }] : [];
+}
+
 export function normalizeAppleSong(item: AppleResource, artSize = 600): Track | null {
   if (!item || !item.id || !item.attributes) return null;
   const a = item.attributes;
@@ -80,7 +118,7 @@ export function normalizeAppleSong(item: AppleResource, artSize = 600): Track | 
   const durationSec = Math.round(durationMs / 1000);
   const { id, catalogId, isLibrary } = getResourceId(item);
   const artistName = String(a.artistName || 'Неизвестный исполнитель');
-  const artistRel = item.relationships?.artists?.data?.[0];
+  const artists = mapAppleArtists(item, artistName);
   const albumRel = item.relationships?.albums?.data?.[0];
   const previewUrl =
     Array.isArray(a.previews) && a.previews[0]?.url ? String(a.previews[0].url) : undefined;
@@ -88,7 +126,7 @@ export function normalizeAppleSong(item: AppleResource, artSize = 600): Track | 
   return {
     videoId: id,
     title: String(a.name || 'Без названия'),
-    artists: [{ name: artistName, id: artistRel?.id ? String(artistRel.id) : undefined }],
+    artists: artists.length > 0 ? artists : [{ name: artistName }],
     album: a.albumName
       ? { name: String(a.albumName), id: albumRel?.id ? String(albumRel.id) : undefined }
       : undefined,
@@ -108,10 +146,12 @@ export function normalizeAppleAlbumSummary(item: AppleResource, artSize = 600): 
   if (!item || !item.id || !item.attributes) return null;
   const a = item.attributes;
   const releaseYear = a.releaseDate ? String(a.releaseDate).slice(0, 4) : undefined;
+  const artistRel = item.relationships?.artists?.data?.[0];
   return {
     browseId: String(item.id),
     title: String(a.name || 'Альбом'),
     artist: String(a.artistName || ''),
+    artistId: artistRel?.id ? String(artistRel.id) : undefined,
     year: releaseYear,
     thumbnail: upscaleAppleArtwork(a.artwork, artSize),
   };
@@ -164,18 +204,24 @@ export function normalizeAppleCard(item: AppleResource, artSize = 600): MediaCar
       thumbnail: song.thumbnail,
       videoId: song.videoId,
       artists: song.artists,
+      artistId: song.artists[0]?.id,
       durationSec: song.durationSec,
       durationText: song.durationText,
     };
   }
   if (t === 'albums' || t === 'library-albums') {
+    const rawArtist = String(a.artistName || '');
+    const artists = mapAppleArtists(item, rawArtist);
+    const artistRel = item.relationships?.artists?.data?.[0];
     return {
       id: String(item.id),
       kind: 'album',
       title: String(a.name || 'Альбом'),
-      subtitle: String(a.artistName || 'Альбом'),
+      subtitle: rawArtist || 'Альбом',
       thumbnail: thumb,
       browseId: String(item.id),
+      artists: artists.length > 0 ? artists : undefined,
+      artistId: artists[0]?.id || (artistRel?.id ? String(artistRel.id) : undefined),
     };
   }
   if (t === 'playlists' || t === 'library-playlists') {
@@ -366,10 +412,14 @@ export function parseAppleAlbumDetail(item: AppleResource): AlbumDetail {
     })
     .filter(Boolean) as Track[];
 
+  const albumArtists = mapAppleArtists(item, String(a.artistName || ''));
   return {
     browseId: String(item.id),
     title: String(a.name || 'Альбом'),
-    artists: [{ name: String(a.artistName || ''), id: item.relationships?.artists?.data?.[0]?.id }],
+    artists:
+      albumArtists.length > 0
+        ? albumArtists
+        : [{ name: String(a.artistName || ''), id: item.relationships?.artists?.data?.[0]?.id }],
     year: a.releaseDate ? String(a.releaseDate).slice(0, 4) : undefined,
     description: a.editorialNotes?.standard || a.editorialNotes?.short || undefined,
     thumbnail: albumArt,

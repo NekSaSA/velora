@@ -159,8 +159,8 @@ test('romanizeLine resets prolonged vowel across whitespace and maps ゔ', () =>
   assert.equal(rom.romanizeLine('ゔぁ'), 'vua');
 });
 
-test('v3.0.2 bridge guards and APP_VERSION match release', () => {
-  assert.equal(upd.APP_VERSION, '3.0.2');
+test('v3.1.0 bridge guards and APP_VERSION match release', () => {
+  assert.equal(upd.APP_VERSION, '3.1.0');
   const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
   assert.ok(bridgeSrc.includes("'navidrome:fetch'"));
   assert.ok(bridgeSrc.includes("'auth:openYtmLogin'"));
@@ -168,4 +168,245 @@ test('v3.0.2 bridge guards and APP_VERSION match release', () => {
   const evalIdx = bridgeSrc.indexOf('await ytVideoEval(');
   const clearIdx = bridgeSrc.indexOf('if (activeYtStartSec === sentStartSec) activeYtStartSec = 0;');
   assert.ok(evalIdx !== -1 && clearIdx > evalIdx);
+});
+
+function loadTsWithDeps(relPath, stubs = {}, cache = new Map()) {
+  const abs = path.resolve(process.cwd(), relPath);
+  if (cache.has(abs)) return cache.get(abs).exports;
+  const src = fs.readFileSync(abs, 'utf8');
+  const transpiled = ts.transpileModule(src, {
+    fileName: abs,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} };
+  cache.set(abs, mod);
+  const localRequire = (spec) => {
+    if (spec in stubs) return stubs[spec];
+    if (spec.startsWith('.')) {
+      const base = path.resolve(path.dirname(abs), spec);
+      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')]) {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          return loadTsWithDeps(path.relative(process.cwd(), candidate), stubs, cache);
+        }
+      }
+    }
+    return {};
+  };
+  const fn = new Function('require', 'module', 'exports', transpiled);
+  fn(localRequire, mod, mod.exports);
+  return mod.exports;
+}
+
+const artistLinksMod = loadTsWithDeps('src/components/ArtistLinks.tsx', {
+  react: { default: { Fragment: Symbol('Fragment'), createElement: () => null }, Fragment: Symbol('Fragment'), createElement: () => null },
+  '../context/AppContext': { useApp: () => ({ openArtist: () => {} }) },
+});
+const standalone = loadTsWithDeps('src/mobile/standaloneProvider.ts');
+
+test('splitArtistRefs splits multi-artist strings, preserves ids, and handles placeholders', () => {
+  assert.deepEqual(
+    artistLinksMod.splitArtistRefs([{ name: 'Artist A, Artist B' }]),
+    [{ name: 'Artist A' }, { name: 'Artist B' }]
+  );
+  assert.deepEqual(
+    artistLinksMod.splitArtistRefs([{ name: 'Daft Punk & Pharrell Williams' }]),
+    [{ name: 'Daft Punk' }, { name: 'Pharrell Williams' }]
+  );
+  assert.deepEqual(
+    artistLinksMod.splitArtistRefs(undefined, 'The Weeknd feat. Ariana Grande'),
+    [{ name: 'The Weeknd' }, { name: 'Ariana Grande' }]
+  );
+  assert.deepEqual(
+    artistLinksMod.splitArtistRefs(undefined, 'Drake ft. Future × 21 Savage'),
+    [{ name: 'Drake' }, { name: 'Future' }, { name: '21 Savage' }]
+  );
+  // Preserves explicit artist id and does not split an identified artist name
+  assert.deepEqual(
+    artistLinksMod.splitArtistRefs([
+      { name: 'Tyler, The Creator', id: 'ar1' },
+      { name: 'Kali Uchis', id: 'ar2' },
+    ]),
+    [
+      { name: 'Tyler, The Creator', id: 'ar1' },
+      { name: 'Kali Uchis', id: 'ar2' },
+    ]
+  );
+  assert.deepEqual(
+    artistLinksMod.splitArtistRefs([{ name: 'Tyler, The Creator', id: 'ar1' }]),
+    [{ name: 'Tyler, The Creator', id: 'ar1' }]
+  );
+  assert.deepEqual(artistLinksMod.splitArtistRefs([], ''), []);
+  assert.deepEqual(artistLinksMod.splitArtistRefs([{ name: '   ' }], '   '), []);
+
+  // Verify placeholder names are ignored by both ArtistLinks click gating and AppContext.openArtist
+  const artistLinksSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ArtistLinks.tsx'), 'utf8');
+  const appContextSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/context/AppContext.tsx'), 'utf8');
+  for (const placeholder of ['unknown artist', 'неизвестный исполнитель', 'velora', 'sonora']) {
+    assert.ok(artistLinksSrc.toLowerCase().includes(placeholder), `ArtistLinks ignores ${placeholder}`);
+  }
+  assert.ok(appContextSrc.includes('IGNORED_ARTIST_NAMES.has(cleanName.toLowerCase())'));
+});
+
+test('lookup: artist resolution is wired in webview2Bridge.ts and standaloneProvider.ts', () => {
+  const bridgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/bridge/webview2Bridge.ts'), 'utf8');
+  const standaloneSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/mobile/standaloneProvider.ts'), 'utf8');
+  const typesSrc = fs.readFileSync(path.resolve(process.cwd(), 'electron/services/types.ts'), 'utf8');
+
+  assert.ok(bridgeSrc.includes("if (browseId.startsWith('lookup:'))"));
+  assert.ok(bridgeSrc.includes("types: 'artists,songs,albums'"));
+  assert.ok(bridgeSrc.includes("bridge.ytm.getArtist(matched.browseId)"));
+
+  assert.ok(standaloneSrc.includes("if (browseId.startsWith('lookup:'))"));
+  assert.ok(standaloneSrc.includes("browseId: `lookup:${fallbackName}`"));
+
+  assert.ok(/mobileServer\s*:\s*true/.test(typesSrc));
+});
+
+test('standaloneProvider normalizes iTunes songs/albums/artists and upscales artwork', () => {
+  assert.equal(
+    standalone.upscaleItunesArtwork('http://is1-ssl.mzstatic.com/image/thumb/a/b/100x100bb.jpg'),
+    'https://is1-ssl.mzstatic.com/image/thumb/a/b/600x600bb.jpg'
+  );
+  assert.equal(
+    standalone.upscaleItunesArtwork('https://is1-ssl.mzstatic.com/image/thumb/a/b/100x100bb.webp', 600),
+    'https://is1-ssl.mzstatic.com/image/thumb/a/b/600x600bb.jpg'
+  );
+  assert.equal(standalone.upscaleItunesArtwork(''), '');
+
+  const track = standalone.normalizeItunesTrack({
+    trackId: 12345,
+    trackName: 'Blinding Lights',
+    artistId: 479756766,
+    artistName: 'The Weeknd',
+    collectionId: 1499378108,
+    collectionName: 'After Hours',
+    trackTimeMillis: 200040,
+    artworkUrl100: 'http://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg',
+    previewUrl: 'http://audio-ssl.itunes.apple.com/preview.m4a',
+    trackExplicitness: 'explicit',
+  });
+  assert.equal(track.videoId, 'itunes:12345');
+  assert.equal(track.durationSec, 200);
+  assert.equal(track.durationText, '3:20');
+  assert.equal(track.artists[0].id, 'itunes:479756766');
+  assert.equal(track.album.id, 'itunes:1499378108');
+  assert.equal(track.thumbnail, 'https://is1-ssl.mzstatic.com/image/thumb/600x600bb.jpg');
+  assert.equal(track.previewUrl, 'https://audio-ssl.itunes.apple.com/preview.m4a');
+  assert.equal(track.isExplicit, true);
+  assert.equal(track.source, 'apple');
+  assert.equal(standalone.normalizeItunesTrack({ trackName: 'Missing ID' }), null);
+
+  const album = standalone.normalizeItunesAlbum({
+    collectionId: 1499378108,
+    collectionName: 'After Hours',
+    artistId: 479756766,
+    artistName: 'The Weeknd',
+    releaseDate: '2020-03-20T07:00:00Z',
+    artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg',
+  });
+  assert.equal(album.browseId, 'itunes:1499378108');
+  assert.equal(album.artistId, 'itunes:479756766');
+  assert.equal(album.year, '2020');
+  assert.equal(album.thumbnail, 'https://is1-ssl.mzstatic.com/image/thumb/600x600bb.jpg');
+
+  const artist = standalone.normalizeItunesArtist({
+    artistId: 479756766,
+    artistName: 'The Weeknd',
+    primaryGenreName: 'R&B/Soul',
+    artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg',
+  });
+  assert.equal(artist.browseId, 'itunes:479756766');
+  assert.equal(artist.name, 'The Weeknd');
+  assert.equal(artist.subscribers, 'R&B/Soul');
+  assert.equal(artist.thumbnail, 'https://is1-ssl.mzstatic.com/image/thumb/600x600bb.jpg');
+});
+
+test('standaloneProvider mode detection and stream/radio extractors work safely', () => {
+  assert.equal(standalone.shouldUseStandaloneMode('neksasa.github.io', 'https:', ''), true);
+  assert.equal(standalone.shouldUseStandaloneMode('example.com', 'https:', ''), true);
+  assert.equal(standalone.shouldUseStandaloneMode('neksasa.github.io', 'https:', 'http://192.168.1.5:3456'), false);
+  assert.equal(standalone.shouldUseStandaloneMode('192.168.1.5', 'http:', ''), false);
+  assert.equal(standalone.shouldUseStandaloneMode('localhost', 'http:', ''), false);
+
+  assert.equal(standalone.isLanOrLocalHostname('192.168.0.10'), true);
+  assert.equal(standalone.isLanOrLocalHostname('10.0.0.2'), true);
+  assert.equal(standalone.isLanOrLocalHostname('172.16.0.5'), true);
+  assert.equal(standalone.isLanOrLocalHostname('neksasa.github.io'), false);
+
+  const station = standalone.normalizeRadioStation({
+    stationuuid: 'st-1',
+    name: 'Radio Swiss Pop',
+    url_resolved: 'https://stream.srg-ssr.ch/m/rsp/mp3_128',
+    favicon: 'http://insecure.example/icon.png',
+    countrycode: 'CH',
+    tags: 'pop, hits, classics',
+    bitrate: 128,
+    votes: 1000,
+  });
+  assert.equal(station.id, 'st-1');
+  assert.equal(station.favicon, ''); // drops non-https favicon
+  assert.equal(station.tags, 'pop · hits');
+  assert.equal(
+    standalone.normalizeRadioStation({ stationuuid: 'bad', name: 'Bad', url: 'javascript:alert(1)' }),
+    null
+  );
+
+  assert.equal(
+    standalone.extractPipedAudioStream({
+      audioStreams: [
+        { url: 'https://a.example/low.m4a', mimeType: 'audio/mp4', bitrate: 64000 },
+        { url: 'https://a.example/high.m4a', mimeType: 'audio/mp4', bitrate: 160000 },
+        { url: 'https://a.example/webm.webm', mimeType: 'audio/webm', bitrate: 256000 },
+      ],
+    }),
+    'https://a.example/high.m4a'
+  );
+  assert.equal(standalone.extractPipedVideoId({ items: [{ url: '/watch?v=dQw4w9WgXcQ' }] }), 'dQw4w9WgXcQ');
+  assert.equal(standalone.extractInvidiousVideoId([{ videoId: 'dQw4w9WgXcQ' }]), 'dQw4w9WgXcQ');
+  assert.equal(standalone.isYouTubeId('dQw4w9WgXcQ'), true);
+  assert.equal(standalone.isYouTubeId('itunes:12345'), false);
+});
+
+test('mobile.html relative asset links, manifest.webmanifest, sw.js, and dist icons are valid', () => {
+  const mobileHtml = fs.readFileSync(path.resolve(process.cwd(), 'mobile.html'), 'utf8');
+  const distMobileHtml = fs.readFileSync(path.resolve(process.cwd(), 'dist/mobile.html'), 'utf8');
+  const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+
+  for (const html of [mobileHtml, distMobileHtml]) {
+    assert.ok(html.includes('href="./icon-180.png"'));
+    assert.ok(html.includes('href="./icon-192.png"'));
+    assert.ok(html.includes('href="./manifest.webmanifest"'));
+    assert.ok(!html.includes('href="/icon-180.png"'));
+    assert.ok(!html.includes('href="/manifest.webmanifest"'));
+  }
+  assert.ok(indexHtml.includes('href="./icon.png"'));
+
+  const manifestPath = path.resolve(process.cwd(), 'dist/manifest.webmanifest');
+  const swPath = path.resolve(process.cwd(), 'dist/sw.js');
+  const icon180Path = path.resolve(process.cwd(), 'dist/icon-180.png');
+  assert.ok(fs.existsSync(manifestPath));
+  assert.ok(fs.existsSync(swPath));
+  assert.ok(fs.existsSync(icon180Path));
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.name, 'Velora');
+  assert.equal(manifest.start_url, './');
+  assert.equal(manifest.scope, './');
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.icons[0].src, './icon-192.png');
+  assert.equal(manifest.icons[1].src, './icon-512.png');
+
+  const sw = fs.readFileSync(swPath, 'utf8');
+  assert.ok(sw.includes("'/api/'"));
+  assert.ok(sw.includes("headers.has('range')"));
+  assert.ok(sw.includes("url.origin !== self.location.origin"));
+
+  const icon180 = fs.readFileSync(icon180Path);
+  assert.equal(icon180.readUInt32BE(16), 180);
+  assert.equal(icon180.readUInt32BE(20), 180);
 });

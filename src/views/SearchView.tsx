@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Play, Search, X } from 'lucide-react';
 import type { SearchResults } from '../../electron/services/types';
 import { TrackList } from '../components/TrackList';
+import { ArtistLinks } from '../components/ArtistLinks';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 
@@ -204,7 +205,24 @@ export const SearchView: React.FC<{ initialQuery?: string }> = ({ initialQuery =
                   />
                   <div>
                     <div className="top-result-title">{results.topResult.title}</div>
-                    <div className="top-result-sub">{results.topResult.subtitle}</div>
+                    <div className="top-result-sub">
+                      {results.topResult.kind === 'track' ||
+                      results.topResult.kind === 'album' ||
+                      results.topResult.kind === 'video' ? (
+                        <ArtistLinks
+                          artists={
+                            results.topResult.artists && results.topResult.artists.length > 0
+                              ? results.topResult.artists
+                              : results.topResult.subtitle
+                                ? [{ name: results.topResult.subtitle, id: results.topResult.artistId }]
+                                : undefined
+                          }
+                          fallback={results.topResult.subtitle}
+                        />
+                      ) : (
+                        results.topResult.subtitle
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -276,7 +294,9 @@ export const SearchView: React.FC<{ initialQuery?: string }> = ({ initialQuery =
                     </div>
                     <div className="media-card-title">{al.title}</div>
                     <div className="media-card-sub">
-                      {al.artist}
+                      <ArtistLinks
+                        artists={al.artist ? [{ name: al.artist, id: al.artistId }] : undefined}
+                      />
                       {al.year ? ` · ${al.year}` : ''}
                     </div>
                   </div>

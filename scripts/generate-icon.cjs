@@ -2,14 +2,33 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 
-const outDir = path.resolve(__dirname, '..', 'build');
-fs.mkdirSync(outDir, { recursive: true });
+const rootDir = path.resolve(__dirname, '..');
+const buildDir = path.join(rootDir, 'build');
+const publicDir = path.join(rootDir, 'public');
+fs.mkdirSync(buildDir, { recursive: true });
+fs.mkdirSync(publicDir, { recursive: true });
 
-// Clean solid crimson Apple Music-style app tile with crisp centered beamed eighth note
-const svgMarkup = `
+// Crisp centered optical #FFFFFF Apple Music-style beamed eighth-note mark (256x256 viewBox).
+// Solid flat #FA243C background — zero gradients, zero squircles.
+const noteGroupMarkup = `
+  <g fill="#FFFFFF" transform="translate(9 -3)">
+    <path d="M90 83.2c0-5.4 3.8-10.1 9.1-11.2l82.6-17.8c5.6-1.2 10.3 3.1 10.3 8.8v103h-18V87.5L108 101.7V186H90V83.2z"/>
+    <ellipse cx="77" cy="186" rx="31.5" ry="23.5" transform="rotate(-14 77 186)"/>
+    <ellipse cx="161" cy="166" rx="31.5" ry="23.5" transform="rotate(-14 161 166)"/>
+  </g>`.trim();
+
+// 100% full-bleed opaque square for iOS Safari / PWA (no rounded corners, no transparent margins)
+const fullBleedSvg = `
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="54" fill="#FA243C"/>
-  <path d="M178 58c2.2 0 4 1.8 4 4v102.5c0 17.4-15.7 31.5-35 31.5s-35-14.1-35-31.5 15.7-31.5 35-31.5c5.8 0 11.3 1.3 16.1 3.6V91.2l-62 14.3v75c0 17.4-15.7 31.5-35 31.5s-35-14.1-35-31.5S46.8 149 66.1 149c5.8 0 11.3 1.3 16.1 3.6V83.5c0-4.2 2.9-7.8 7-8.8L174.1 58.2c1.3-.1 2.6-.2 3.9-.2z" fill="#FFFFFF" transform="translate(8 -12)"/>
+  <rect x="0" y="0" width="256" height="256" fill="#FA243C"/>
+  ${noteGroupMarkup}
+</svg>`.trim();
+
+// Clean circular-radius rounded tile for Windows desktop icons (rx=52 on 256x256, solid #FA243C)
+const desktopSvg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#FA243C"/>
+  ${noteGroupMarkup}
 </svg>`.trim();
 
 function buildMultiIco(pngBuffers) {
@@ -39,10 +58,29 @@ function buildMultiIco(pngBuffers) {
   return Buffer.concat([header, dir, ...pngBuffers.map((p) => p.buf)]);
 }
 
+async function renderSvgToPng(win, svg, size, opaqueBg) {
+  const dataUrl = await win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+    const c = document.getElementById('c');
+    c.width = ${size};
+    c.height = ${size};
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, ${size}, ${size});
+    ${opaqueBg ? `ctx.fillStyle = ${JSON.stringify(opaqueBg)}; ctx.fillRect(0, 0, ${size}, ${size});` : ''}
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, ${size}, ${size});
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror = reject;
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(${JSON.stringify(svg)});
+  })`);
+  return Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64');
+}
+
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
-    width: 300,
-    height: 300,
+    width: 560,
+    height: 560,
     show: false,
     webPreferences: { offscreen: true },
   });
@@ -50,46 +88,35 @@ app.whenReady().then(async () => {
   const html = `<!doctype html><html><body style="margin:0;background:transparent;"><canvas id="c"></canvas></body></html>`;
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 
-  const sizes = [512, 256, 192, 180, 128, 64, 48, 32, 16];
-  const pngBuffers = [];
+  // 1. iOS / PWA full-bleed opaque icons (#FA243C edge-to-edge)
+  const pwaSizes = [512, 192, 180];
+  for (const size of pwaSizes) {
+    const buf = await renderSvgToPng(win, fullBleedSvg, size, '#FA243C');
+    const name = `icon-${size}.png`;
+    fs.writeFileSync(path.join(buildDir, name), buf);
+    fs.writeFileSync(path.join(publicDir, name), buf);
+  }
 
-  for (const size of sizes) {
-    const dataUrl = await win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
-      const c = document.getElementById('c');
-      c.width = ${size};
-      c.height = ${size};
-      const ctx = c.getContext('2d');
-      ctx.clearRect(0, 0, ${size}, ${size});
-      const img = new Image();
-      img.onload = () => {
-        ctx.drawImage(img, 0, 0, ${size}, ${size});
-        resolve(c.toDataURL('image/png'));
-      };
-      img.onerror = reject;
-      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(${JSON.stringify(svgMarkup)});
-    })`);
-    const b64 = dataUrl.replace(/^data:image\/png;base64,/, '');
-    const buf = Buffer.from(b64, 'base64');
-    if (size <= 256 && size !== 192 && size !== 180) {
-      pngBuffers.push({ size, buf });
-    }
+  // 2. Desktop Windows rounded icons (rx=52 on 256x256, solid #FA243C)
+  const icoSizes = [256, 128, 64, 48, 32, 16];
+  const pngBuffers = [];
+  for (const size of icoSizes) {
+    const buf = await renderSvgToPng(win, desktopSvg, size, null);
+    pngBuffers.push({ size, buf });
     if (size === 256) {
-      fs.writeFileSync(path.join(outDir, 'icon.png'), buf);
-    } else if (size === 180) {
-      fs.writeFileSync(path.join(outDir, 'icon-180.png'), buf);
-    } else if (size === 192) {
-      fs.writeFileSync(path.join(outDir, 'icon-192.png'), buf);
-    } else if (size === 512) {
-      fs.writeFileSync(path.join(outDir, 'icon-512.png'), buf);
+      fs.writeFileSync(path.join(buildDir, 'icon.png'), buf);
+      fs.writeFileSync(path.join(publicDir, 'icon.png'), buf);
     }
   }
 
   const icoBuf = buildMultiIco(pngBuffers);
-  fs.writeFileSync(path.join(outDir, 'icon.ico'), icoBuf);
+  fs.writeFileSync(path.join(buildDir, 'icon.ico'), icoBuf);
+
   console.log('ICON_GENERATED:', {
-    pngBytes: pngBuffers[0].buf.length,
+    pwaSizes,
+    icoSizes,
+    desktopPngBytes: pngBuffers[0].buf.length,
     icoBytes: icoBuf.length,
-    sizes,
   });
   app.exit(0);
 });

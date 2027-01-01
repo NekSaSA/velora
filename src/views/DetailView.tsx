@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Pencil, Play, Shuffle } from 'lucide-react';
 import type { AlbumDetail, ArtistDetail, PlaylistDetail } from '../../electron/services/types';
 import { TrackList } from '../components/TrackList';
+import { ArtistLinks } from '../components/ArtistLinks';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
-import { artistText } from '../utils/format';
 
 export const AlbumDetailView: React.FC<{ browseId: string }> = ({ browseId }) => {
   const { updateSettings } = useApp();
@@ -32,7 +32,7 @@ export const AlbumDetailView: React.FC<{ browseId: string }> = ({ browseId }) =>
         <div className="detail-info">
           <h1 className="detail-title">{album.title}</h1>
           <div className="detail-meta">
-            {artistText(album.artists)}
+            <ArtistLinks artists={album.artists} />
             {album.year ? ` · ${album.year}` : ''} · {album.tracks.length} треков
           </div>
           {album.description && <p className="detail-desc">{album.description}</p>}
@@ -295,6 +295,37 @@ export const ArtistDetailView: React.FC<{ browseId: string }> = ({ browseId }) =
                 </div>
                 <div className="media-card-title">{al.title}</div>
                 <div className="media-card-sub">{al.year || 'Сингл'}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {artist.relatedArtists.length > 0 && (
+        <section className="section-block">
+          <h2 className="section-title" style={{ marginBottom: 14 }}>
+            Похожие исполнители
+          </h2>
+          <div className="card-grid">
+            {artist.relatedArtists.map((ra) => (
+              <div
+                key={ra.browseId}
+                className="media-card artist"
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate({ page: 'artist', browseId: ra.browseId })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    navigate({ page: 'artist', browseId: ra.browseId });
+                  }
+                }}
+              >
+                <div className="media-card-art">
+                  <img src={ra.thumbnail} alt="" loading="lazy" />
+                </div>
+                <div className="media-card-title">{ra.name}</div>
+                <div className="media-card-sub">{ra.subscribers || 'Исполнитель'}</div>
               </div>
             ))}
           </div>

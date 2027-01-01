@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import type { MediaCardItem, Shelf, Track } from '../../electron/services/types';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
+import { ArtistLinks } from './ArtistLinks';
 
 interface ShelfRowProps {
   shelf: Shelf;
@@ -55,6 +56,23 @@ export const ShelfRow: React.FC<ShelfRowProps> = ({ shelf }) => {
     } else if (item.kind === 'playlist' && (item.browseId || item.playlistId)) {
       navigate({ page: 'playlist', id: item.browseId || item.playlistId! });
     }
+  };
+
+  const renderSubtitle = (item: MediaCardItem) => {
+    if (item.kind === 'track' || item.kind === 'video') {
+      return <ArtistLinks artists={item.artists} fallback={item.subtitle} />;
+    }
+    if (item.kind === 'album') {
+      const fallback = item.subtitle;
+      const artists =
+        item.artists && item.artists.length > 0
+          ? item.artists
+          : fallback
+            ? [{ name: fallback, id: item.artistId }]
+            : undefined;
+      return <ArtistLinks artists={artists} fallback={fallback} />;
+    }
+    return item.subtitle;
   };
 
   const isHero = shelf.layout === 'hero';
@@ -116,7 +134,7 @@ export const ShelfRow: React.FC<ShelfRowProps> = ({ shelf }) => {
               <div className="hero-card-caption">
                 <div className="hero-card-text">
                   <div className="hero-card-title">{item.title}</div>
-                  <div className="hero-card-sub">{item.subtitle}</div>
+                  <div className="hero-card-sub">{renderSubtitle(item)}</div>
                 </div>
               </div>
             </div>
@@ -152,7 +170,7 @@ export const ShelfRow: React.FC<ShelfRowProps> = ({ shelf }) => {
                 {item.title}
               </div>
               <div className="media-card-sub" title={item.subtitle}>
-                {item.subtitle}
+                {renderSubtitle(item)}
               </div>
             </div>
           )

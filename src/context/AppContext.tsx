@@ -87,9 +87,21 @@ interface ToastItem {
   message: string;
 }
 
+const IGNORED_ARTIST_NAMES = new Set([
+  '',
+  '—',
+  'unknown artist',
+  'неизвестный исполнитель',
+  'исполнитель',
+  'artist',
+  'velora',
+  'sonora',
+]);
+
 interface AppContextValue {
   route: Route;
   navigate: (next: Route) => void;
+  openArtist: (name: string, id?: string) => void;
   goBack: () => void;
   canGoBack: boolean;
   auth: AuthState;
@@ -181,6 +193,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const navigate = useCallback((next: Route) => {
     setRouteStack((prev) => [...prev.slice(-24), next]);
   }, []);
+
+  const openArtist = useCallback(
+    (name: string, id?: string) => {
+      const cleanId = (id || '').trim();
+      const cleanName = (name || '').trim();
+      if (cleanId) {
+        navigate({ page: 'artist', browseId: cleanId });
+        return;
+      }
+      if (IGNORED_ARTIST_NAMES.has(cleanName.toLowerCase())) return;
+      navigate({ page: 'artist', browseId: `lookup:${cleanName}` });
+    },
+    [navigate]
+  );
 
   const goBack = useCallback(() => {
     setRouteStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
@@ -516,6 +542,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         route,
         navigate,
+        openArtist,
         goBack,
         canGoBack: routeStack.length > 1,
         auth,

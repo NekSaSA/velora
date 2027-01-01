@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import { APPLE_STOREFRONT_LABELS } from '../../electron/services/types';
 import type { AppleStorefront, WindowMaterial } from '../../electron/services/types';
 import {
@@ -26,17 +27,54 @@ import { usePlayer } from '../context/PlayerContext';
 import { LANGUAGE_OPTIONS } from '../i18n';
 import { APP_VERSION } from '../utils/updater';
 
+const MOBILE_PWA_URL = 'https://neksasa.github.io/velora/';
+
+const MOBILE_COPY = {
+  en: {
+    copied: 'Link copied',
+    copyFail: 'Could not copy link',
+    copy: 'Copy',
+    copiedBtn: 'Copied',
+    open: 'Open',
+    close: 'Close',
+    qrAlt: 'QR code to install Velora on iPhone',
+    step1: 'Point your iPhone camera at the QR code and open the link in Safari.',
+    step2: 'Tap Share → Add to Home Screen to install Velora free with no app store.',
+    note: 'Works 100% standalone on iPhone — even when your PC is turned off.',
+  },
+  ru: {
+    copied: 'Ссылка скопирована',
+    copyFail: 'Не удалось скопировать ссылку',
+    copy: 'Копировать',
+    copiedBtn: 'Готово',
+    open: 'Открыть',
+    close: 'Закрыть',
+    qrAlt: 'QR-код для установки Velora на iPhone',
+    step1: 'Наведите камеру iPhone на QR-код и откройте ссылку в Safari.',
+    step2: 'Нажмите «Поделиться» → «На экран Домой» — Velora установится бесплатно без App Store.',
+    note: 'Работает на 100% автономно на iPhone — даже когда ПК выключен.',
+  },
+  de: {
+    copied: 'Link kopiert',
+    copyFail: 'Link konnte nicht kopiert werden',
+    copy: 'Kopieren',
+    copiedBtn: 'Kopiert',
+    open: 'Öffnen',
+    close: 'Schließen',
+    qrAlt: 'QR-Code zur Installation von Velora auf dem iPhone',
+    step1: 'Richte die iPhone-Kamera auf den QR-Code und öffne den Link in Safari.',
+    step2: 'Tippe auf Teilen → Zum Home-Bildschirm, um Velora kostenlos zu installieren.',
+    note: 'Läuft zu 100 % eigenständig auf dem iPhone — auch wenn der PC ausgeschaltet ist.',
+  },
+} as const;
+
 export const MobileConnectModal: React.FC = () => {
-  const { showMobileModal, setShowMobileModal, showToast } = useApp();
+  const { showMobileModal, setShowMobileModal, showToast, lang } = useApp();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [info, setInfo] = useState<{
-    running: boolean;
-    port: number;
-    primaryUrl: string;
-    allUrls: string[];
-    qrSvg: string;
-  } | null>(null);
+  const [qrSvg, setQrSvg] = useState('');
   const [copied, setCopied] = useState(false);
+
+  const copy = MOBILE_COPY[lang] || MOBILE_COPY.en;
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -45,21 +83,30 @@ export const MobileConnectModal: React.FC = () => {
       setCopied(false);
       dlg.showModal();
       dlg.focus({ preventScroll: true });
-      void window.sonora?.mobile.getInfo().then(setInfo).catch(() => setInfo(null));
+      void QRCode.toString(MOBILE_PWA_URL, {
+        type: 'svg',
+        margin: 1,
+        width: 210,
+        color: {
+          dark: '#141416',
+          light: '#FFFFFF',
+        },
+      })
+        .then(setQrSvg)
+        .catch(() => setQrSvg(''));
     } else if (!showMobileModal && dlg.open) {
       dlg.close();
     }
   }, [showMobileModal]);
 
   const handleCopy = async () => {
-    if (!info?.primaryUrl) return;
     try {
-      await navigator.clipboard.writeText(info.primaryUrl);
+      await navigator.clipboard.writeText(MOBILE_PWA_URL);
       setCopied(true);
-      showToast('Ссылка скопирована');
+      showToast(copy.copied);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      showToast('Не удалось скопировать ссылку');
+      showToast(copy.copyFail);
     }
   };
 
@@ -83,18 +130,18 @@ export const MobileConnectModal: React.FC = () => {
           type="button"
           className="icon-btn"
           onClick={() => setShowMobileModal(false)}
-          aria-label="Закрыть"
+          aria-label={copy.close}
         >
           <X size={18} />
         </button>
       </div>
 
       <div className="dialog-body form-stack" style={{ gap: 14, alignItems: 'center' }}>
-        {info?.qrSvg ? (
+        {qrSvg ? (
           <img
             className="mobile-qr-card"
-            alt="QR code to open Velora on iPhone"
-            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(info.qrSvg)}`}
+            alt={copy.qrAlt}
+            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}`}
             width={210}
             height={210}
           />
@@ -102,9 +149,9 @@ export const MobileConnectModal: React.FC = () => {
           <div className="skeleton" style={{ width: 210, height: 210 }} />
         )}
 
-        {info?.primaryUrl && (
-          <div className="mobile-url-row">
-            <span className="mobile-url-text">{info.primaryUrl}</span>
+        <div className="mobile-link-row">
+          <span className="mobile-url-text">{MOBILE_PWA_URL}</span>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button
               type="button"
               className="btn-secondary"
@@ -112,22 +159,17 @@ export const MobileConnectModal: React.FC = () => {
               onClick={() => void handleCopy()}
             >
               {copied ? <Check size={14} /> : <Copy size={14} />}
-              <span>{copied ? 'Готово' : 'Копировать'}</span>
+              <span>{copied ? copy.copiedBtn : copy.copy}</span>
             </button>
           </div>
-        )}
+        </div>
 
         <ol className="connect-steps" style={{ width: '100%' }}>
-          <li>Подключите iPhone к тому же Wi-Fi, что и этот ПК.</li>
-          <li>Наведите камеру на QR-код и откройте ссылку в <strong>Safari</strong>.</li>
-          <li>
-            Нажмите <strong>«Поделиться» → «На экран Домой»</strong> — иконка Velora появится как нативное приложение без рамок.
-          </li>
+          <li>{copy.step1}</li>
+          <li>{copy.step2}</li>
         </ol>
 
-        <p className="connect-lead" style={{ fontSize: 12.5, width: '100%' }}>
-          Если Windows спросит доступ к сети — разрешите для частной сети. Музыка и караоке будут играть прямо на iPhone с управлением на экране блокировки.
-        </p>
+        <p className="mobile-standalone-note">{copy.note}</p>
       </div>
     </dialog>
   );
@@ -994,6 +1036,7 @@ export const TrackContextMenu: React.FC = () => {
     closeContextMenu,
     likedIds,
     navigate,
+    openArtist,
     setAddToPlaylistTrack,
     showToast,
   } = useApp();
@@ -1117,14 +1160,14 @@ export const TrackContextMenu: React.FC = () => {
         </button>
       )}
 
-      {(artist?.id || track.album?.id) && <div className="context-menu-sep" />}
+      {(artist?.name?.trim() || track.album?.id) && <div className="context-menu-sep" />}
 
-      {artist?.id && (
+      {artist?.name?.trim() && (
         <button
           type="button"
           className="context-menu-item"
           onClick={() => {
-            navigate({ page: 'artist', browseId: artist.id! });
+            openArtist(artist.name, artist.id);
             closeContextMenu();
           }}
         >

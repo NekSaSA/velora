@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Play, Search, Shuffle } from 'lucide-react';
 import type { AlbumSummary, ArtistSummary, Track } from '../../electron/services/types';
 import { TrackList } from '../components/TrackList';
+import { ArtistLinks } from '../components/ArtistLinks';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 
@@ -228,7 +229,9 @@ export const LibraryGridView: React.FC<{ mode: 'albums' | 'artists' }> = ({ mode
               </div>
               <div className="media-card-title">{al.title}</div>
               <div className="media-card-sub">
-                {al.artist}
+                <ArtistLinks
+                  artists={al.artist ? [{ name: al.artist, id: al.artistId }] : undefined}
+                />
                 {al.year ? ` · ${al.year}` : ''}
               </div>
             </div>

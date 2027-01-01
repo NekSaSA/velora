@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Disc3, ListMusic, LogOut, Play, Search, Server, Shuffle } from 'lucide-react';
 import type { AlbumSummary, PlaylistSummary, Track } from '../../electron/services/types';
+import { ArtistLinks } from '../components/ArtistLinks';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 import {
@@ -264,13 +265,30 @@ export const NavidromeView: React.FC = () => {
         ) : (
         <div className="grid-cards">
           {albums.map((alb) => (
-            <button key={alb.browseId} type="button" className="card" onClick={() => void openAlbum(alb)}>
+            <div
+              key={alb.browseId}
+              role="button"
+              tabIndex={0}
+              className="card"
+              onClick={() => void openAlbum(alb)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  void openAlbum(alb);
+                }
+              }}
+            >
               <div className="card-art">
                 {alb.thumbnail ? <img src={alb.thumbnail} alt={alb.title} /> : <Disc3 size={28} opacity={0.4} />}
               </div>
               <div className="card-title">{alb.title}</div>
-              <div className="card-sub">{alb.artist}{alb.year ? ` · ${alb.year}` : ''}</div>
-            </button>
+              <div className="card-sub">
+                <ArtistLinks
+                  artists={alb.artist ? [{ name: alb.artist, id: alb.artistId }] : undefined}
+                />
+                {alb.year ? ` · ${alb.year}` : ''}
+              </div>
+            </div>
           ))}
         </div>
         )
@@ -326,18 +344,27 @@ export const NavidromeView: React.FC = () => {
             {songs.map((tr, idx) => {
               const isCur = currentTrack?.videoId === tr.videoId;
               return (
-                <button
+                <div
                   key={tr.videoId}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   className={`local-track-row ${isCur ? 'active' : ''}`}
                   onClick={() => void playTrack(tr, songs, idx)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      void playTrack(tr, songs, idx);
+                    }
+                  }}
                 >
                   <span className="local-col-num">{isCur && playing ? '▶' : idx + 1}</span>
                   <span className="local-col-title">{tr.title}</span>
-                  <span className="local-col-muted">{tr.artists[0]?.name}</span>
+                  <span className="local-col-muted">
+                    <ArtistLinks artists={tr.artists} />
+                  </span>
                   <span className="local-col-muted">{tr.album?.name || '—'}</span>
                   <span className="local-col-fmt">{tr.durationText}</span>
-                </button>
+                </div>
               );
             })}
           </div>

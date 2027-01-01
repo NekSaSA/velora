@@ -24,7 +24,7 @@ export const APPLE_CAPABILITIES: ProviderCapabilities = {
   spatialAudio: false,
   video: false,
   liveVisualizer: false,
-  mobileServer: false,
+  mobileServer: true,
   radio: true,
 };
 
@@ -140,6 +140,7 @@ export interface MediaCardItem {
   browseId?: string;
   playlistId?: string;
   artists?: ArtistRef[];
+  artistId?: string;
   durationSec?: number;
   durationText?: string;
 }
@@ -171,6 +172,7 @@ export interface AlbumSummary {
   browseId: string;
   title: string;
   artist: string;
+  artistId?: string;
   year?: string;
   thumbnail: string;
 }

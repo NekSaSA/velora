@@ -18,10 +18,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
-import { artistText, formatTime } from '../utils/format';
+import { formatTime } from '../utils/format';
+import { ArtistLinks } from './ArtistLinks';
 
 export const BottomPlayerBar: React.FC = () => {
-  const { settings, likedIds, navigate, capabilities, setShowEqModal, effectivePlayerPos, t } = useApp();
+  const { settings, likedIds, capabilities, setShowEqModal, effectivePlayerPos, t } = useApp();
   const {
     currentTrack,
     playing,
@@ -46,7 +47,6 @@ export const BottomPlayerBar: React.FC = () => {
 
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const isLiked = currentTrack ? likedIds.has(currentTrack.videoId) : false;
-  const firstArtist = currentTrack?.artists?.[0];
 
   const handleScrub = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!duration) return;
@@ -85,16 +85,7 @@ export const BottomPlayerBar: React.FC = () => {
                 {currentTrack.title}
               </button>
               <div className="bp-artist">
-                {firstArtist?.id ? (
-                  <button
-                    type="button"
-                    onClick={() => navigate({ page: 'artist', browseId: firstArtist.id! })}
-                  >
-                    {artistText(currentTrack.artists)}
-                  </button>
-                ) : (
-                  artistText(currentTrack.artists)
-                )}
+                <ArtistLinks artists={currentTrack.artists} />
               </div>
             </div>
             <button

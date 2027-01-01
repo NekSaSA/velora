@@ -26,7 +26,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
-import { artistText, formatTime } from '../utils/format';
+import { formatTime } from '../utils/format';
+import { ArtistLinks } from './ArtistLinks';
 
 export const TopBar: React.FC = () => {
   const {
@@ -34,7 +35,6 @@ export const TopBar: React.FC = () => {
     updateCustom,
     effectivePlayerPos,
     likedIds,
-    navigate,
     canGoBack,
     goBack,
     provider,
@@ -84,7 +84,6 @@ export const TopBar: React.FC = () => {
     seek(ratio * duration);
   };
 
-  const firstArtist = currentTrack?.artists?.[0];
   const isSpotify = (settings.custom?.skin ?? 'apple') === 'spotify';
 
   if (effectivePlayerPos !== 'top') {
@@ -282,20 +281,7 @@ export const TopBar: React.FC = () => {
             <div className="lcd-center" onClick={() => setStageOpen(true)}>
               <div className="lcd-title">{currentTrack.title}</div>
               <div className="lcd-sub">
-                {firstArtist?.id ? (
-                  <button
-                    type="button"
-                    className="lcd-artist-link"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate({ page: 'artist', browseId: firstArtist.id! });
-                    }}
-                  >
-                    {artistText(currentTrack.artists)}
-                  </button>
-                ) : (
-                  artistText(currentTrack.artists)
-                )}
+                <ArtistLinks artists={currentTrack.artists} className="lcd-artist-link" />
               </div>
             </div>
 

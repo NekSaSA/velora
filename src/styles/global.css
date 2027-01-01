@@ -5399,3 +5399,61 @@ svg.lucide {
   color: var(--bg-canvas);
   border-color: var(--text-primary);
 }
+
+.artist-link {
+  display: inline;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: color 140ms var(--ease-apple);
+}
+
+.artist-link:hover,
+.artist-link:focus-visible {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.artist-link:active:not(:disabled) {
+  transform: none;
+}
+
+.stage-artist .artist-link:hover,
+.stage-artist .artist-link:focus-visible {
+  color: #FFFFFF;
+}
+
+.local-track-row {
+  cursor: pointer;
+}
+
+.local-track-row:focus-visible {
+  outline: 2px solid var(--crimson);
+  outline-offset: -2px;
+}
+
+.mobile-link-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.mobile-standalone-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  width: 100%;
+}

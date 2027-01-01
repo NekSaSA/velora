@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FolderOpen, FolderPlus, Music, Play, RefreshCw, Search, Shuffle, X } from 'lucide-react';
 import type { Track } from '../../electron/services/types';
+import { ArtistLinks } from '../components/ArtistLinks';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 
@@ -207,18 +208,27 @@ export const LocalLibraryView: React.FC = () => {
               {filtered.map((tr, idx) => {
                 const isCur = currentTrack?.videoId === tr.videoId;
                 return (
-                  <button
+                  <div
                     key={tr.videoId}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     className={`local-track-row ${isCur ? 'active' : ''}`}
                     onClick={() => void playTrack(tr, filtered, idx)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void playTrack(tr, filtered, idx);
+                      }
+                    }}
                   >
                     <span className="local-col-num">{isCur && playing ? '▶' : idx + 1}</span>
                     <span className="local-col-title">{tr.title}</span>
-                    <span className="local-col-muted">{tr.artists[0]?.name}</span>
+                    <span className="local-col-muted">
+                      <ArtistLinks artists={tr.artists} />
+                    </span>
                     <span className="local-col-muted">{tr.album?.name || '—'}</span>
                     <span className="local-col-fmt">{tr.format || 'AUDIO'}</span>
-                  </button>
+                  </div>
                 );
               })}
             </div>

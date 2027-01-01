@@ -66,7 +66,13 @@ export const Sidebar: React.FC = () => {
       <div className="sidebar-drag">
         <div className="brand-mark">
           <span className="brand-icon" aria-hidden="true">
-            <span className="brand-v-glyph">V</span>
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="none" aria-hidden="true">
+              <g fill="#FFFFFF" transform="translate(9 -3)">
+                <path d="M90 83.2c0-5.4 3.8-10.1 9.1-11.2l82.6-17.8c5.6-1.2 10.3 3.1 10.3 8.8v103h-18V87.5L108 101.7V186H90V83.2z" />
+                <ellipse cx="77" cy="186" rx="31.5" ry="23.5" transform="rotate(-14 77 186)" />
+                <ellipse cx="161" cy="166" rx="31.5" ry="23.5" transform="rotate(-14 161 166)" />
+              </g>
+            </svg>
           </span>
           <span>Velora</span>
         </div>

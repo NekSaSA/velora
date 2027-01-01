@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { GripVertical, Infinity as InfinityIcon, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
-import { artistText } from '../utils/format';
+import { ArtistLinks } from './ArtistLinks';
 
 export const QueueDrawer: React.FC = () => {
   const { settings } = useApp();
@@ -81,7 +81,9 @@ export const QueueDrawer: React.FC = () => {
                 <div className="track-title" style={{ color: 'var(--player-accent)' }}>
                   {currentTrack.title}
                 </div>
-                <div className="track-artist">{artistText(currentTrack.artists)}</div>
+                <div className="track-artist">
+                  <ArtistLinks artists={currentTrack.artists} />
+                </div>
               </div>
               <div />
             </div>
@@ -141,7 +143,9 @@ export const QueueDrawer: React.FC = () => {
                 <img src={track.thumbnail} alt="" className="queue-art" />
                 <div className="track-main">
                   <div className="track-title">{track.title}</div>
-                  <div className="track-artist">{artistText(track.artists)}</div>
+                  <div className="track-artist">
+                    <ArtistLinks artists={track.artists} />
+                  </div>
                 </div>
                 <button
                   type="button"

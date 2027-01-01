@@ -14,7 +14,7 @@ namespace VeloraInstaller
     internal static class Program
     {
         private const string AppName = "Velora";
-        private const string AppVersion = "3.0.2";
+        private const string AppVersion = "3.1.0";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Velora";
 
         [STAThread]
@@ -368,7 +368,7 @@ namespace VeloraInstaller
 
         public InstallerForm(string initialDir)
         {
-            Text = "Install Velora 3.0.2";
+            Text = "Install Velora 3.1.0";
             Size = new Size(520, 390);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -379,7 +379,7 @@ namespace VeloraInstaller
 
             var title = new Label
             {
-                Text = "Velora 3.0.2",
+                Text = "Velora 3.1.0",
                 Location = new Point(28, 22),
                 Size = new Size(440, 32),
                 Font = new Font("Segoe UI", 18f, FontStyle.Bold),

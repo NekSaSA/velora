@@ -500,6 +500,22 @@ export function installWebView2BridgeIfNeeded(): void {
     return JSON.parse(raw || 'null');
   };
 
+  const appleApiWithInclude = async (
+    path: string,
+    query: Record<string, any>,
+    includeValue = 'artists',
+    fallbackInclude?: string
+  ) => {
+    try {
+      const res = await appleApi(path, { query: { ...query, include: includeValue } });
+      if (res && !res.errors) return res;
+    } catch {
+      // Apple endpoint rejected include param — fall back cleanly
+    }
+    const fallbackQuery = fallbackInclude ? { ...query, include: fallbackInclude } : query;
+    return appleApi(path, { query: fallbackQuery });
+  };
+
   const ensureYtmReady = async () => {
     if (!ytmEngineBooted) {
       await rpc('engine:ensureYtm', { script: MAIN_WORLD_ENGINE_SCRIPT });
@@ -950,14 +966,16 @@ export function installWebView2BridgeIfNeeded(): void {
         if (getProvider() === 'apple') {
           const sf = getStorefront();
           const [chartsRes, recRes, libRes] = await Promise.all([
-            appleApi(`/v1/catalog/${sf}/charts`, {
-              query: { types: 'songs,albums,playlists', limit: 25, l: 'ru-RU' },
+            appleApiWithInclude(`/v1/catalog/${sf}/charts`, {
+              types: 'songs,albums,playlists',
+              limit: 25,
+              l: 'ru-RU',
             }).catch(() => null),
             appleSignedIn
               ? appleApi('/v1/me/recommendations', { query: { l: 'ru-RU', limit: 12 } }).catch(() => null)
               : Promise.resolve(null),
             appleSignedIn
-              ? appleApi('/v1/me/library/songs', { query: { limit: 40, l: 'ru-RU' } }).catch(() => null)
+              ? appleApiWithInclude('/v1/me/library/songs', { limit: 40, l: 'ru-RU' }).catch(() => null)
               : Promise.resolve(null),
           ]);
           const libSongs: Track[] = Array.isArray(libRes?.data)
@@ -991,8 +1009,10 @@ export function installWebView2BridgeIfNeeded(): void {
       getExplore: async (): Promise<Shelf[]> => {
         if (getProvider() === 'apple') {
           const sf = getStorefront();
-          const data = await appleApi(`/v1/catalog/${sf}/charts`, {
-            query: { types: 'songs,albums,playlists', limit: 30, l: 'ru-RU' },
+          const data = await appleApiWithInclude(`/v1/catalog/${sf}/charts`, {
+            types: 'songs,albums,playlists',
+            limit: 30,
+            l: 'ru-RU',
           });
           const { shelves, topTracks } = parseAppleChartsToShelves(data);
           registerAppleTracks(topTracks);
@@ -1005,7 +1025,7 @@ export function installWebView2BridgeIfNeeded(): void {
       getLikedSongs: async (): Promise<Track[]> => {
         if (getProvider() === 'apple') {
           if (!appleSignedIn) return [];
-          const data = await appleApi('/v1/me/library/songs', { query: { limit: 100, l: 'ru-RU' } });
+          const data = await appleApiWithInclude('/v1/me/library/songs', { limit: 100, l: 'ru-RU' });
           const tracks = (Array.isArray(data?.data) ? data.data : [])
             .map((r: any) => normalizeAppleSong(r, 600))
             .filter(Boolean) as Track[];
@@ -1051,7 +1071,7 @@ export function installWebView2BridgeIfNeeded(): void {
       getLibraryAlbums: async (): Promise<AlbumSummary[]> => {
         if (getProvider() === 'apple') {
           if (!appleSignedIn) return [];
-          const data = await appleApi('/v1/me/library/albums', { query: { limit: 50, l: 'ru-RU' } });
+          const data = await appleApiWithInclude('/v1/me/library/albums', { limit: 50, l: 'ru-RU' });
           return (Array.isArray(data?.data) ? data.data : [])
             .map((r: any) => normalizeAppleAlbumSummary(r, 600))
             .filter(Boolean) as AlbumSummary[];
@@ -1079,13 +1099,11 @@ export function installWebView2BridgeIfNeeded(): void {
       search: async (query: string, filter?: string): Promise<SearchResults> => {
         if (getProvider() === 'apple') {
           const sf = getStorefront();
-          const data = await appleApi(`/v1/catalog/${sf}/search`, {
-            query: {
-              term: query,
-              types: 'songs,albums,artists,playlists',
-              limit: 20,
-              l: 'ru-RU',
-            },
+          const data = await appleApiWithInclude(`/v1/catalog/${sf}/search`, {
+            term: query,
+            types: 'songs,albums,artists,playlists',
+            limit: 20,
+            l: 'ru-RU',
           });
           const res = parseAppleSearch(query, data);
           registerAppleTracks(res.tracks);
@@ -1144,7 +1162,7 @@ export function installWebView2BridgeIfNeeded(): void {
           const path = isLib
             ? `/v1/me/library/playlists/${id}`
             : `/v1/catalog/${getStorefront()}/playlists/${id}`;
-          const data = await appleApi(path, { query: { l: 'ru-RU', include: 'tracks' } });
+          const data = await appleApiWithInclude(path, { l: 'ru-RU' }, 'tracks,artists', 'tracks');
           const item = data?.data?.[0];
           if (!item) throw new Error('Плейлист не найден');
           const detail = parseApplePlaylistDetail(item);
@@ -1157,6 +1175,65 @@ export function installWebView2BridgeIfNeeded(): void {
       },
 
       getArtist: async (browseId: string): Promise<ArtistDetail> => {
+        if (browseId.startsWith('lookup:')) {
+          const name = browseId.slice('lookup:'.length).trim();
+          if (!name) throw new Error('Исполнитель не найден');
+          const needle = name.toLowerCase();
+          let searchRes: SearchResults = {
+            query: name,
+            tracks: [],
+            albums: [],
+            artists: [],
+            playlists: [],
+            videos: [],
+          };
+          try {
+            if (getProvider() === 'apple') {
+              const sf = getStorefront();
+              const data = await appleApiWithInclude(`/v1/catalog/${sf}/search`, {
+                term: name,
+                types: 'artists,songs,albums',
+                limit: 15,
+                l: 'ru-RU',
+              });
+              searchRes = parseAppleSearch(name, data);
+              registerAppleTracks(searchRes.tracks);
+            } else {
+              const json = await ytmInnerTube('search', { query: name });
+              searchRes = parseSearchResponse(json, name);
+            }
+          } catch {
+            // Fall through to synthesized artist detail
+          }
+          const matched =
+            searchRes.artists.find((a) => a.name.trim().toLowerCase() === needle) ||
+            searchRes.artists[0];
+          if (matched?.browseId && !matched.browseId.startsWith('lookup:')) {
+            try {
+              return await bridge.ytm.getArtist(matched.browseId);
+            } catch {
+              // Fall through to synthesized artist detail
+            }
+          }
+          const matchingTracks = searchRes.tracks.filter((t) =>
+            t.artists.some((a) => a.name.trim().toLowerCase().includes(needle))
+          );
+          const topTracks = matchingTracks.length > 0 ? matchingTracks : searchRes.tracks;
+          const matchingAlbums = searchRes.albums.filter((al) =>
+            al.artist.trim().toLowerCase().includes(needle)
+          );
+          const albums = matchingAlbums.length > 0 ? matchingAlbums : searchRes.albums;
+          return {
+            browseId,
+            name: matched?.name || name,
+            thumbnail: matched?.thumbnail || topTracks[0]?.thumbnail || albums[0]?.thumbnail || '',
+            topTracks,
+            albums,
+            singles: [],
+            relatedArtists: [],
+          };
+        }
+
         if (getProvider() === 'apple') {
           const isLib = browseId.startsWith('r.');
           const path = isLib
@@ -1183,8 +1260,10 @@ export function installWebView2BridgeIfNeeded(): void {
         if (getProvider() === 'apple') {
           try {
             const sf = getStorefront();
-            const charts = await appleApi(`/v1/catalog/${sf}/charts`, {
-              query: { types: 'songs', limit: 25, l: 'ru-RU' },
+            const charts = await appleApiWithInclude(`/v1/catalog/${sf}/charts`, {
+              types: 'songs',
+              limit: 25,
+              l: 'ru-RU',
             });
             const { topTracks } = parseAppleChartsToShelves(charts);
             const filtered = topTracks.filter((t) => t.videoId !== videoId);

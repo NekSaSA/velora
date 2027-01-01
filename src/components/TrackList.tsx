@@ -4,6 +4,7 @@ import type { Track } from '../../electron/services/types';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 import { formatTime } from '../utils/format';
+import { ArtistLinks } from './ArtistLinks';
 
 interface TrackListProps {
   tracks: Track[];
@@ -101,24 +102,7 @@ export const TrackList: React.FC<TrackListProps> = ({
                   {track.title}
                 </div>
                 <div className="track-artist">
-                  {track.artists.map((a, i) => (
-                    <React.Fragment key={`${a.name}-${i}`}>
-                      {i > 0 && ', '}
-                      {a.id ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            navigate({ page: 'artist', browseId: a.id! });
-                          }}
-                        >
-                          {a.name}
-                        </button>
-                      ) : (
-                        <span>{a.name}</span>
-                      )}
-                    </React.Fragment>
-                  ))}
+                  <ArtistLinks artists={track.artists} />
                 </div>
               </div>
 

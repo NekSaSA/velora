@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Trash2 } from 'lucide-react';
 import type { ListeningStats } from '../../electron/services/types';
+import { ArtistLinks } from '../components/ArtistLinks';
 import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 import { formatListeningDuration } from '../utils/format';
 
 export const StatsView: React.FC = () => {
-  const { showToast, t } = useApp();
+  const { showToast, openArtist, t } = useApp();
   const { playTrack } = usePlayer();
   const [stats, setStats] = useState<ListeningStats | null>(null);
 
@@ -217,7 +218,9 @@ export const StatsView: React.FC = () => {
                   <img src={t.thumbnail} alt="" className="queue-art" />
                   <div className="track-main">
                     <div className="track-title">{t.title}</div>
-                    <div className="track-artist">{t.artist}</div>
+                    <div className="track-artist">
+                      <ArtistLinks fallback={t.artist} />
+                    </div>
                   </div>
                   <span className="track-dur">{t.plays}×</span>
                 </div>
@@ -238,7 +241,16 @@ export const StatsView: React.FC = () => {
                 <div
                   key={a.artist}
                   className="queue-item"
-                  style={{ gridTemplateColumns: '24px 42px minmax(0,1fr) auto', cursor: 'default' }}
+                  style={{ gridTemplateColumns: '24px 42px minmax(0,1fr) auto', cursor: 'pointer' }}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openArtist(a.artist)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openArtist(a.artist);
+                    }
+                  }}
                 >
                   <span className="track-num" style={{ opacity: 1 }}>
                     {i + 1}
@@ -250,7 +262,9 @@ export const StatsView: React.FC = () => {
                     style={{ borderRadius: '50%' }}
                   />
                   <div className="track-main">
-                    <div className="track-title">{a.artist}</div>
+                    <div className="track-title">
+                      <ArtistLinks fallback={a.artist} />
+                    </div>
                     <div className="track-artist">{formatListeningDuration(a.seconds)}</div>
                   </div>
                   <span className="track-dur">{a.plays}×</span>

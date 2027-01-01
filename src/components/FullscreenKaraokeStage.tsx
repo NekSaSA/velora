@@ -30,6 +30,7 @@ import { useApp } from '../context/AppContext';
 import { usePlayer } from '../context/PlayerContext';
 import { romanizeLine } from '../providers/romanize';
 import { artistText, formatTime } from '../utils/format';
+import { ArtistLinks } from './ArtistLinks';
 
 type StageVisualMode = 'audio' | 'vinyl' | 'video';
 
@@ -620,7 +621,14 @@ export const FullscreenKaraokeStage: React.FC = () => {
             <div style={{ minWidth: 0 }}>
               <h2 className="stage-title">{currentTrack?.title || 'Выберите трек'}</h2>
               <div className="stage-artist">
-                {currentTrack ? artistText(currentTrack.artists) : 'Sonora'}
+                {currentTrack ? (
+                  <ArtistLinks
+                    artists={currentTrack.artists}
+                    onNavigate={() => setStageOpen(false)}
+                  />
+                ) : (
+                  'Velora'
+                )}
               </div>
             </div>
 
