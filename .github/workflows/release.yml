@@ -33,11 +33,11 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Run unit tests
-        run: pnpm test
-
       - name: Build renderer
         run: pnpm run build:renderer
+
+      - name: Run unit tests
+        run: pnpm test
 
   release:
     name: Build Windows Artifacts
